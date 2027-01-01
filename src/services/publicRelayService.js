@@ -23,6 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { RTCPeerConnection as NativeRTCPeerConnection, mediaDevices as nativeMediaDevices } from '@stream-io/react-native-webrtc';
 
 // ---------------------------------------------------------------------------
 // Redundant real public Nostr relays (NIP-01)
@@ -202,6 +203,7 @@ class PublicRelayService {
     this.lanPeers = [];           // nearby LAN/Hotspot peers discovered offline
     this.incomingCall = null;     // latest ringing incoming call payload
     this.localMediaStream = null; // active WebRTC MediaStream (if available)
+    this.remoteMediaStreams = {}; // peerId -> remote WebRTC MediaStream
     this.accessRequests = [];     // real remote access requests received over Nostr
 
     // Smart single-relay failover & data savings
@@ -840,7 +842,7 @@ class PublicRelayService {
       return null;
     }
 
-    const PeerConn = typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined;
+    const PeerConn = NativeRTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined);
     if (typeof PeerConn !== 'function') {
       this.transportModes[peerId] = 'relay';
       return null;
@@ -854,6 +856,7 @@ class PublicRelayService {
 
       this._wireDataChannel(peerId, dc);
       this._wirePeerConnection(peerId, pc, true);
+      this.attachLocalStreamToPeer(peerId, this.localMediaStream);
       return dc;
     } catch {
       this.transportModes[peerId] = 'relay';
@@ -903,6 +906,13 @@ class PublicRelayService {
   }
 
   _wirePeerConnection(peerId, pc, isInitiator) {
+    pc.ontrack = (event) => {
+      const stream = event?.streams?.[0];
+      if (stream) {
+        this.remoteMediaStreams[peerId] = stream;
+        this.notifyListeners({ type: 'remote_stream', peerId, stream });
+      }
+    };
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         this.broadcastToRelays({
@@ -927,6 +937,7 @@ class PublicRelayService {
         this.notifyListeners({ type: 'transport', peerId, transport: 'relay' });
       }
     };
+    this.attachLocalStreamToPeer(peerId, this.localMediaStream);
     if (isInitiator) {
       pc.createOffer()
         .then((offer) => pc.setLocalDescription(offer).then(() => offer))
@@ -948,7 +959,7 @@ class PublicRelayService {
 
   handleIncomingSignal(msg) {
     if (!msg || (msg.to && msg.to !== this.peerId) || msg.from === this.peerId) return;
-    const PeerConn = typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined;
+    const PeerConn = NativeRTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined);
     if (typeof PeerConn !== 'function') return;
 
     const remoteId = msg.from;
@@ -957,6 +968,7 @@ class PublicRelayService {
         const pc = new PeerConn({ iceServers: this.getIceServers() });
         this.peerConnections[remoteId] = { pc, dc: null, state: 'connecting' };
         this._wirePeerConnection(remoteId, pc, false);
+        this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
         pc.setRemoteDescription(msg.sdp)
           .then(() => pc.createAnswer())
           .then((answer) => pc.setLocalDescription(answer).then(() => answer))
@@ -1154,10 +1166,11 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   async getLocalMediaStream({ audio = true, video = false } = {}) {
     try {
-      const mediaDevices =
+      const mediaDevices = nativeMediaDevices || (
         typeof globalThis !== 'undefined' && globalThis.navigator
           ? globalThis.navigator.mediaDevices
-          : null;
+          : null
+      );
       if (mediaDevices && typeof mediaDevices.getUserMedia === 'function') {
         const stream = await mediaDevices.getUserMedia({ audio, video });
         this.localMediaStream = stream;
@@ -1167,6 +1180,21 @@ class PublicRelayService {
       // Permissions denied or WebRTC media unavailable in current runtime
     }
     return null;
+  }
+
+  attachLocalStreamToPeer(peerId, stream = this.localMediaStream) {
+    const pc = this.peerConnections[peerId]?.pc;
+    if (!pc || !stream || typeof stream.getTracks !== 'function') return false;
+    try {
+      const senders = typeof pc.getSenders === 'function' ? pc.getSenders() : [];
+      stream.getTracks().forEach((track) => {
+        const alreadyAdded = senders.some((sender) => sender.track?.id === track.id);
+        if (!alreadyAdded) pc.addTrack(track, stream);
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   stopMediaStream(stream) {
