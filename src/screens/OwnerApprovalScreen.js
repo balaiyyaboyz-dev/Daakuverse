@@ -106,9 +106,9 @@ export default function OwnerApprovalScreen({
     return approvedIps.includes(addr) || (addr === ip && ipApproved);
   };
 
-  const approve = (item) => {
+  const approve = (item, permanent = true) => {
     if (item.live && item.peerId) {
-      relayService.sendAccessDecision(item.peerId, true, item.id);
+      relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
       relayService.addPeer(item.peerId, { name: item.name || 'Peer ' + item.peerId, status: 'relay' });
       if (item.ip && item.ip !== 'unknown' && typeof approveIp === 'function') {
         approveIp(item.ip);
@@ -119,7 +119,7 @@ export default function OwnerApprovalScreen({
     }
     setRequests((prev) => prev.filter((r) => r.id !== item.id));
     setApprovedCount((c) => c + 1);
-    setLastAction('Approved ' + item.name + ' (' + item.handle + ') — tap CHATS to message');
+    setLastAction((permanent ? 'Permanently approved device for ' : 'Temporarily approved ') + item.name + ' (' + item.handle + ') — tap CHATS to message');
   };
 
   const reject = (item) => {
@@ -307,7 +307,7 @@ export default function OwnerApprovalScreen({
                   <Text style={styles.rejectText}>✕ REJECT</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.approveBtn} onPress={() => approve(item)}>
-                  <Text style={styles.approveText}>✓ APPROVE</Text>
+                  <Text style={styles.approveText}>✓ PERMANENT APPROVAL</Text>
                 </TouchableOpacity>
               </View>
             </GlassCard>
