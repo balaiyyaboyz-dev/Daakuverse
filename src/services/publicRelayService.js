@@ -851,7 +851,7 @@ class PublicRelayService {
     try {
       const pc = new PeerConn({ iceServers: this.getIceServers() });
       const dc = pc.createDataChannel('daaku-p2p', { ordered: true });
-      this.peerConnections[peerId] = { pc, dc, state: 'connecting' };
+      this.peerConnections[peerId] = { pc, dc, state: 'connecting', answering: false };
       this.transportModes[peerId] = 'relay';
 
       this._wireDataChannel(peerId, dc);
@@ -966,21 +966,14 @@ class PublicRelayService {
     try {
       if (msg.signalType === 'offer' && msg.sdp) {
         const pc = new PeerConn({ iceServers: this.getIceServers() });
-        this.peerConnections[remoteId] = { pc, dc: null, state: 'connecting' };
+        this.peerConnections[remoteId] = { pc, dc: null, state: 'connecting', answering: false };
         this._wirePeerConnection(remoteId, pc, false);
         this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
         pc.setRemoteDescription(msg.sdp)
-          .then(() => pc.createAnswer())
-          .then((answer) => pc.setLocalDescription(answer).then(() => answer))
-          .then((answer) => {
-            this.broadcastToRelays({
-              t: 'sig',
-              st: 'answer',
-              f: this.getPeerId(),
-              to: remoteId,
-              sdp: answer,
-              ts: Date.now(),
-            }, { targetPeerId: remoteId });
+          .then(() => {
+            // Wait for the callee to accept and grant microphone/camera access.
+            // attachLocalStreamToPeer() will create the answer once tracks exist.
+            this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
           })
           .catch(() => {
             this.transportModes[remoteId] = 'relay';
@@ -1182,6 +1175,18 @@ class PublicRelayService {
     return null;
   }
 
+  _answerRemoteOffer(peerId, pc) {
+    const entry = this.peerConnections[peerId];
+    if (!pc || !entry || entry.answering || pc.signalingState !== 'have-remote-offer') return;
+    entry.answering = true;
+    pc.createAnswer()
+      .then((answer) => pc.setLocalDescription(answer).then(() => answer))
+      .then((answer) => this.broadcastToRelays({
+        t: 'sig', st: 'answer', f: this.getPeerId(), to: peerId, sdp: answer, ts: Date.now(),
+      }, { targetPeerId: peerId }))
+      .catch(() => { entry.answering = false; this.transportModes[peerId] = 'relay'; });
+  }
+
   attachLocalStreamToPeer(peerId, stream = this.localMediaStream) {
     const pc = this.peerConnections[peerId]?.pc;
     if (!pc || !stream || typeof stream.getTracks !== 'function') return false;
@@ -1191,6 +1196,7 @@ class PublicRelayService {
         const alreadyAdded = senders.some((sender) => sender.track?.id === track.id);
         if (!alreadyAdded) pc.addTrack(track, stream);
       });
+      if (pc.signalingState === 'have-remote-offer') this._answerRemoteOffer(peerId, pc);
       return true;
     } catch {
       return false;
