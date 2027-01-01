@@ -4,7 +4,7 @@ import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
 
-export default function trimmedDetailsValid(name, handle) { return !!(String(name || '').trim() && String(handle || '').trim()); }
+function trimmedDetailsValid(name, handle) { return !!(String(name || '').trim() && String(handle || '').trim()); }
 
 export default function AccessRequestScreen({ route, onApproved: onApprovedProp, ip: ipProp, ipApproved: ipApprovedProp, deviceApproved: deviceApprovedProp, canBootstrapOwner: canBootstrapOwnerProp, onBootstrapOwner: onBootstrapOwnerProp }) {
   const onApproved = onApprovedProp ?? route?.params?.onApproved;
