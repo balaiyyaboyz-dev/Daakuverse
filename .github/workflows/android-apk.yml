@@ -2,7 +2,7 @@ name: Daakuverse Android APK
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
