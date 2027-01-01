@@ -4,10 +4,15 @@ import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
 
-export default function AccessRequestScreen({ route, onApproved: onApprovedProp, ip: ipProp, ipApproved: ipApprovedProp }) {
+export default function trimmedDetailsValid(name, handle) { return !!(String(name || '').trim() && String(handle || '').trim()); }
+
+export default function AccessRequestScreen({ route, onApproved: onApprovedProp, ip: ipProp, ipApproved: ipApprovedProp, deviceApproved: deviceApprovedProp, canBootstrapOwner: canBootstrapOwnerProp, onBootstrapOwner: onBootstrapOwnerProp }) {
   const onApproved = onApprovedProp ?? route?.params?.onApproved;
   const ip = ipProp ?? route?.params?.ip;
   const ipApproved = ipApprovedProp ?? route?.params?.ipApproved;
+  const deviceApproved = deviceApprovedProp ?? route?.params?.deviceApproved ?? false;
+  const canBootstrapOwner = canBootstrapOwnerProp ?? route?.params?.canBootstrapOwner ?? false;
+  const onBootstrapOwner = onBootstrapOwnerProp ?? route?.params?.onBootstrapOwner;
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -32,7 +37,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
         setSubmitting(false);
         setDeliveryNote('');
         if (event.approved) {
-          if (typeof onApproved === 'function') onApproved(n, h, true);
+          if (typeof onApproved === 'function') onApproved(n, h, true, !!event.permanent);
         } else {
           Alert.alert('Access Denied', 'The System Owner rejected your access request.');
         }
@@ -53,12 +58,12 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
     }
 
     // If this device's IP is already approved, grant immediately
-    if (ipApproved) {
+    if (ipApproved || deviceApproved) {
       setSubmitting(true);
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         setSubmitting(false);
-        if (typeof onApproved === 'function') onApproved(trimmedName, trimmedHandle);
+        if (typeof onApproved === 'function') onApproved(trimmedName, trimmedHandle, false, deviceApproved);
       }, 600);
       return;
     }
@@ -132,7 +137,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
           </Text>
         </View>
 
-        {!ipApproved && (
+        {!(ipApproved || deviceApproved) && (
           <View style={styles.ipWarning}>
             <Text style={styles.ipWarningText}>
               {deliveryNote ||
@@ -142,20 +147,37 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
         )}
 
         <TouchableOpacity
-          style={[styles.button, submitting && ipApproved && styles.buttonDisabled]}
+          style={[styles.button, submitting && (ipApproved || deviceApproved) && styles.buttonDisabled]}
           onPress={submitRequest}
-          disabled={submitting && ipApproved}
+          disabled={submitting && (ipApproved || deviceApproved)}
         >
           <Text style={styles.buttonText}>
             {awaitingOwner
               ? 'RESEND REQUEST TO OWNER'
               : submitting
                 ? 'SUBMITTING...'
-                : !ipApproved
+                : !(ipApproved || deviceApproved)
                   ? 'SEND REQUEST TO OWNER'
                   : 'REQUEST ACCESS'}
           </Text>
         </TouchableOpacity>
+        {canBootstrapOwner && (
+          <TouchableOpacity
+            style={[styles.button, { marginTop: Spacing.md, backgroundColor: Colors.online }]}
+            onPress={() => {
+              if (!trimmedDetailsValid(name, handle)) {
+                Alert.alert('Missing details', 'Enter your code name and handle first.');
+                return;
+              }
+              Alert.alert('Initialize first Owner?', 'This claims Owner Mode on this installation. Only use this on your intended first Owner device.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Initialize Owner', onPress: () => onBootstrapOwner?.(handle.trim().replace(/^@/, '')) },
+              ]);
+            }}
+          >
+            <Text style={styles.buttonText}>INITIALIZE FIRST OWNER</Text>
+          </TouchableOpacity>
+        )}
         {awaitingOwner && (
           <TouchableOpacity style={styles.cancelBtn} onPress={cancelRequest}>
             <Text style={styles.cancelBtnText}>CANCEL / EDIT REQUEST</Text>
@@ -163,7 +185,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
         )}
 
         <Text style={styles.footer}>
-          Pending approval from System Owner. Temporary accounts expire automatically in 24 hours.
+          Pending approval from System Owner. Unapproved access is temporary (24 hours). Owner-approved devices remain approved even when usernames are deleted.
         </Text>
         </View>
       </ScrollView>
