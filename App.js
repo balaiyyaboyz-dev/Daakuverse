@@ -11,6 +11,8 @@ import { deletedUsers } from './src/data/mock';
 const STORAGE_KEY = '@vault_user';
 const IP_STORAGE_KEY = '@vault_ips';
 const IP_RECORDS_KEY = '@vault_ip_records';
+const OWNER_BOOTSTRAP_KEY = '@vault_owner_initialized';
+const DEVICE_APPROVED_KEY = '@vault_device_approved';
 const ACCOUNT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export default function App() {
@@ -19,6 +21,8 @@ export default function App() {
   const [ipApproved, setIpApproved] = useState(false);
   const [approvedIps, setApprovedIps] = useState([]);
   const [ipRecords, setIpRecords] = useState([]);
+  const [deviceApproved, setDeviceApproved] = useState(false);
+  const [canBootstrapOwner, setCanBootstrapOwner] = useState(false);
 
   const getIpRecords = useCallback(async () => {
     try {
@@ -145,7 +149,22 @@ export default function App() {
         if (mounted) setUser(null);
       }
     };
+    const loadAccessState = async () => {
+      try {
+        const [ownerClaimed, approved] = await Promise.all([
+          AsyncStorage.getItem(OWNER_BOOTSTRAP_KEY),
+          AsyncStorage.getItem(DEVICE_APPROVED_KEY),
+        ]);
+        if (mounted) {
+          setCanBootstrapOwner(ownerClaimed !== 'true');
+          setDeviceApproved(approved === 'true');
+        }
+      } catch {
+        if (mounted) setCanBootstrapOwner(false);
+      }
+    };
     loadUser();
+    loadAccessState();
     return () => { mounted = false; };
   }, []);
 
@@ -156,19 +175,14 @@ export default function App() {
         const stored = await AsyncStorage.getItem(IP_STORAGE_KEY);
         const parsed = stored ? JSON.parse(stored) : [];
         const list = Array.isArray(parsed) ? parsed : [];
-        // Ensure 49.37.195.78 is approved
-        if (!list.includes('49.37.195.78')) {
-          list.push('49.37.195.78');
-          await AsyncStorage.setItem(IP_STORAGE_KEY, JSON.stringify(list));
-        }
         if (mounted) {
           setApprovedIps(list);
-          setIpApproved(ip ? list.includes(ip) : false);
+          setIpApproved(false);
         }
       } catch {
         if (mounted) {
-          setApprovedIps(['49.37.195.78']);
-          setIpApproved(ip === '49.37.195.78');
+          setApprovedIps([]);
+          setIpApproved(false);
         }
       }
     };
@@ -180,36 +194,7 @@ export default function App() {
     let mounted = true;
     const loadRecords = async () => {
       const records = await getIpRecords();
-      // Ensure 49.37.195.78 record exists
-      const exists = records.find((r) => r.ip === '49.37.195.78');
-      let finalRecords = records;
-      if (!exists) {
-        const mockRecord = {
-          ip: '49.37.195.78',
-          firstSeen: Date.now(),
-          lastSeen: Date.now(),
-          networkType: 'unknown',
-          isConnected: true,
-          geo: {
-            country: 'India',
-            region: 'Maharashtra',
-            city: 'Mumbai',
-            lat: 19.076,
-            lon: 72.8777,
-            isp: 'Mobile Network',
-            org: 'Cellular Carrier',
-            timezone: 'Asia/Kolkata',
-          },
-          device: {
-            brand: 'Generic',
-            modelName: 'Mobile Device',
-            platform: Platform.OS,
-          },
-        };
-        finalRecords = [mockRecord, ...records];
-        await AsyncStorage.setItem(IP_RECORDS_KEY, JSON.stringify(finalRecords));
-      }
-      if (mounted) setIpRecords(finalRecords);
+      if (mounted) setIpRecords(records);
     };
     loadRecords();
     return () => { mounted = false; };
@@ -224,44 +209,46 @@ export default function App() {
     return () => { mounted = false; };
   }, []);
 
-  const grantAccess = async (userId, isOwner, ownerApproved = false) => {
-    // Owners and users explicitly approved by the Owner over Nostr bypass the
-    // local IP gate; everyone else needs an already-approved IP.
-    if (isOwner || ipApproved || ownerApproved) {
-      if (ownerApproved && ip && ip !== 'unknown') {
-        try {
-          const stored = await AsyncStorage.getItem(IP_STORAGE_KEY);
-          const parsed = stored ? JSON.parse(stored) : [];
-          const list = Array.isArray(parsed) ? parsed : [];
-          if (!list.includes(ip)) {
-            list.push(ip);
-            await AsyncStorage.setItem(IP_STORAGE_KEY, JSON.stringify(list));
-          }
-          setApprovedIps([...list]);
-          setIpApproved(true);
-        } catch {
-          // ignore storage failure; still unlock in memory
-          setIpApproved(true);
-        }
+  const grantAccess = async (userId, isOwner, ownerApproved = false, permanentApproved = false) => {
+    const isPermanent = !!(isOwner || permanentApproved || deviceApproved);
+    if (isOwner || ipApproved || ownerApproved || deviceApproved) {
+      if (isOwner) {
+        await AsyncStorage.setItem(OWNER_BOOTSTRAP_KEY, 'true');
+        setCanBootstrapOwner(false);
+      }
+      if (permanentApproved || isOwner) {
+        await AsyncStorage.setItem(DEVICE_APPROVED_KEY, 'true');
+        setDeviceApproved(true);
       }
       const now = Date.now();
       const newUser = {
         id: userId || 'user_' + now,
         isOwner: !!isOwner,
+        deviceApproved: isPermanent,
         createdAt: now,
-        expiresAt: now + ACCOUNT_TTL_MS,
+        expiresAt: isPermanent ? null : now + ACCOUNT_TTL_MS,
         ip,
       };
       try {
         await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
       } catch {
-        // Still grant in-memory access if persistence fails.
+        // Keep the current session usable if local persistence fails.
       }
       setUser(newUser);
-      Alert.alert('Access granted', 'Your account is temporary and expires in 24 hours.');
+      Alert.alert('Access granted', isPermanent
+        ? (isOwner ? 'Owner Mode initialized on this installation.' : 'This device is permanently approved. You can create new usernames on it.')
+        : 'Temporary access granted for 24 hours.');
     } else {
-      Alert.alert('IP not approved', 'Your IP address requires owner approval before access can be granted.');
+      Alert.alert('Approval required', 'Request access from the System Owner.');
     }
+  };
+
+  const bootstrapOwner = async (userId) => {
+    if (!canBootstrapOwner) {
+      Alert.alert('Owner already initialized', 'This installation has already claimed its first Owner.');
+      return;
+    }
+    await grantAccess(userId, true, false, true);
   };
 
   const approveIp = async (ipAddress) => {
@@ -348,6 +335,9 @@ export default function App() {
         ipApproved={ipApproved}
         approvedIps={approvedIps}
         ipRecords={ipRecords}
+        deviceApproved={deviceApproved}
+        canBootstrapOwner={canBootstrapOwner}
+        bootstrapOwner={bootstrapOwner}
         grantAccess={grantAccess}
         approveIp={approveIp}
         revokeIp={revokeIp}
