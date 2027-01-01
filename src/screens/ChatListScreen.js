@@ -4,6 +4,7 @@ import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/col
 import { NeonText, Avatar, UnreadBadge, SearchBar, StoryRing, TabBar } from '../components';
 import { chats } from '../data/mock';
 import relayService from '../services/publicRelayService';
+import { notifyIncomingCall } from '../services/callNotificationService';
 
 const OWNER_PASSWORD = 'zero_day';
 const TABS = [
@@ -45,6 +46,9 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     };
     const unsubscribe = relayService.subscribe((event) => {
       if (event?.type === 'incoming_call' && event.call) {
+        // Show a high-priority Android notification while the app is running.
+        // Background delivery requires a push-capable relay/backend and is configured separately.
+        notifyIncomingCall(event.call);
         navigation.navigate('Call', {
           contactName: 'Peer #' + event.call.peerId,
           peerId: event.call.peerId,
