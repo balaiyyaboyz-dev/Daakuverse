@@ -629,6 +629,7 @@ class PublicRelayService {
         this.notifyListeners({
           type: 'access_decision',
           approved: !!msg.ok,
+          permanent: !!msg.perm,
           requestId: msg.rid || null,
           targetPeerId: msg.to || null,
           from: msg.f,
@@ -1373,7 +1374,7 @@ class PublicRelayService {
     return { id: rid, sent, onlineCount: this.relayConnections.length };
   }
 
-  sendAccessDecision(targetPeerId, approved, requestId = null) {
+  sendAccessDecision(targetPeerId, approved, requestId = null, permanent = true) {
     if (!targetPeerId) return false;
     const pid = String(targetPeerId).toUpperCase();
     this.accessRequests = this.accessRequests.filter((r) => r.peerId !== pid);
@@ -1383,6 +1384,7 @@ class PublicRelayService {
       to: pid,
       rid: requestId,
       ok: !!approved,
+      perm: !!approved && !!permanent,
       ts: Date.now(),
     };
     return this.broadcastToRelays(payload, { targetPeerId: pid, topic: OWNER_CHANNEL_TOPIC, fanout: true });
