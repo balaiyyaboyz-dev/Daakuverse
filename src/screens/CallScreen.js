@@ -111,13 +111,8 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Outgoing call auto-connect fallback when no remote accept arrives (demo/offline resilience)
-  useEffect(() => {
-    if (isRingingIncoming || !isCalling) return undefined;
-    const timer = setTimeout(() => setIsCalling(false), 2500);
-    return () => clearTimeout(timer);
-  }, [isRingingIncoming, isCalling]);
-
+  // Keep outgoing calls in the connecting state until the remote peer accepts,
+  // declines, or ends the call. A timer must never pretend that a call connected.
   useEffect(() => {
     if (isCalling || isRingingIncoming) return undefined;
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
