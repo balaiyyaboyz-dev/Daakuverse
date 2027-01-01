@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "DaakuVerse",
+    "name": "Daakuverse v.0 beta",
     "slug": "daakuverse",
-    "version": "1.0.0",
+    "version": "0.0.1",
     "orientation": "portrait",
     "icon": "./icon.png",
     "userInterfaceStyle": "dark",
