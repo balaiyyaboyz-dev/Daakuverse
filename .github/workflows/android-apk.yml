@@ -38,14 +38,14 @@ jobs:
         env:
           EXPO_NO_TELEMETRY: '1'
 
-      - name: Build installable debug APK (ARM devices)
+      - name: Build standalone release APK (ARM devices)
         working-directory: android
-        run: ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Daakuverse-v.0-beta-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
