@@ -204,6 +204,7 @@ class PublicRelayService {
     this.incomingCall = null;     // latest ringing incoming call payload
     this.localMediaStream = null; // active WebRTC MediaStream (if available)
     this.remoteMediaStreams = {}; // peerId -> remote WebRTC MediaStream
+    this.pendingIceCandidates = {}; // peerId -> candidates received before remote SDP is ready
     this.accessRequests = [];     // real remote access requests received over Nostr
 
     // Smart single-relay failover & data savings
@@ -957,6 +958,14 @@ class PublicRelayService {
     }
   }
 
+  _flushPendingIceCandidates(peerId) {
+    const entry = this.peerConnections[peerId];
+    const pending = this.pendingIceCandidates[peerId] || [];
+    if (!entry?.pc?.remoteDescription || pending.length === 0) return;
+    delete this.pendingIceCandidates[peerId];
+    pending.forEach((candidate) => entry.pc.addIceCandidate(candidate).catch(() => {}));
+  }
+
   handleIncomingSignal(msg) {
     if (!msg || (msg.to && msg.to !== this.peerId) || msg.from === this.peerId) return;
     const PeerConn = NativeRTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined);
@@ -971,6 +980,7 @@ class PublicRelayService {
         this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
         pc.setRemoteDescription(msg.sdp)
           .then(() => {
+            this._flushPendingIceCandidates(remoteId);
             // Wait for the callee to accept and grant microphone/camera access.
             // attachLocalStreamToPeer() will create the answer once tracks exist.
             this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
@@ -985,8 +995,12 @@ class PublicRelayService {
         }
       } else if (msg.signalType === 'ice-candidate' && msg.candidate) {
         const entry = this.peerConnections[remoteId];
-        if (entry?.pc) {
+        if (entry?.pc?.remoteDescription) {
           entry.pc.addIceCandidate(msg.candidate).catch(() => {});
+        } else {
+          const queue = this.pendingIceCandidates[remoteId] || [];
+          if (queue.length < 64) queue.push(msg.candidate);
+          this.pendingIceCandidates[remoteId] = queue;
         }
       }
     } catch {
