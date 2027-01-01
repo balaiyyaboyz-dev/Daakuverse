@@ -6,9 +6,15 @@
     "orientation": "portrait",
     "icon": "./icon.png",
     "userInterfaceStyle": "dark",
-    "ios": { "supportsTablet": true },
+    "ios": {
+      "supportsTablet": true
+    },
     "android": {
-      "permissions": ["RECORD_AUDIO", "CAMERA", "MODIFY_AUDIO_SETTINGS"],
+      "permissions": [
+        "RECORD_AUDIO",
+        "CAMERA",
+        "MODIFY_AUDIO_SETTINGS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#07070c",
         "foregroundImage": "./android-icon-foreground.png",
@@ -16,6 +22,25 @@
         "monochromeImage": "./android-icon-monochrome.png"
       }
     },
-    "web": { "favicon": "./favicon.png" }
+    "web": {
+      "favicon": "./favicon.png"
+    },
+    "plugins": [
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "Daakuverse uses the camera for video calls.",
+          "microphonePermission": "Daakuverse uses the microphone for voice and video calls."
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24
+          }
+        }
+      ]
+    ]
   }
 }
