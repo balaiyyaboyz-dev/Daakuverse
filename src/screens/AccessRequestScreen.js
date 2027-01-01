@@ -15,6 +15,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
   const onBootstrapOwner = onBootstrapOwnerProp ?? route?.params?.onBootstrapOwner;
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
+  const [ownerCode, setOwnerCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [awaitingOwner, setAwaitingOwner] = useState(false);
   const [deliveryNote, setDeliveryNote] = useState('');
@@ -162,6 +163,18 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
           </Text>
         </TouchableOpacity>
         {canBootstrapOwner && (
+          <>
+          <Text style={[styles.label, { marginTop: Spacing.md }]}>PRIVATE OWNER CODE</Text>
+          <TextInput
+            style={styles.input}
+            value={ownerCode}
+            onChangeText={setOwnerCode}
+            placeholder="Enter your private ownership code"
+            placeholderTextColor={Colors.textMuted}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            secureTextEntry
+          />
           <TouchableOpacity
             style={[styles.button, { marginTop: Spacing.md, backgroundColor: Colors.online }]}
             onPress={() => {
@@ -171,12 +184,13 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
               }
               Alert.alert('Initialize first Owner?', 'This claims Owner Mode on this installation. Only use this on your intended first Owner device.', [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Initialize Owner', onPress: () => onBootstrapOwner?.(handle.trim().replace(/^@/, '')) },
+                { text: 'Initialize Owner', onPress: () => onBootstrapOwner?.(handle.trim().replace(/^@/, ''), ownerCode.trim().toUpperCase().replace(/[-\s]/g, '')) },
               ]);
             }}
           >
-            <Text style={styles.buttonText}>INITIALIZE FIRST OWNER</Text>
+            <Text style={styles.buttonText}>CLAIM OWNER MODE WITH CODE</Text>
           </TouchableOpacity>
+          </>
         )}
         {awaitingOwner && (
           <TouchableOpacity style={styles.cancelBtn} onPress={cancelRequest}>
