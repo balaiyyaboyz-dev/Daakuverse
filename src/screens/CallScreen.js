@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView } from 'react-native';
+import { RTCView } from '@stream-io/react-native-webrtc';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, EncryptedBadge } from '../components';
 import relayService from '../services/publicRelayService';
@@ -28,6 +29,8 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     peerId ? relayService.getPeerTransport(peerId) : 'relay'
   );
   const [mediaReady, setMediaReady] = useState(false);
+  const [localStreamUrl, setLocalStreamUrl] = useState(null);
+  const [remoteStreamUrl, setRemoteStreamUrl] = useState(null);
   const [seconds, setSeconds] = useState(0);
   const [pulse] = useState(() => new Animated.Value(1));
   const activeCallRef = useRef(initialIncoming || null);
@@ -65,6 +68,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       if (mounted) {
         streamRef.current = stream;
         setMediaReady(!!stream);
+        setLocalStreamUrl(stream?.toURL?.() || null);
       }
 
       if (!initialIncoming && !activeCallRef.current) {
@@ -88,6 +92,8 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         setIsCalling(false);
         setIsVideo(event.call.mode === 'video');
         setTransport(event.call.transport || 'relay');
+      } else if (event.type === 'remote_stream' && (!peerId || event.peerId === peerId)) {
+        setRemoteStreamUrl(event.stream?.toURL?.() || null);
       } else if (event.type === 'call_signal' && event.signal) {
         const sig = event.signal;
         if (sig.action === 'accept') {
@@ -135,6 +141,8 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         relayService.stopMediaStream(streamRef.current);
         streamRef.current = stream;
         setMediaReady(true);
+        setLocalStreamUrl(stream?.toURL?.() || null);
+        relayService.attachLocalStreamToPeer(peerId || contactName, stream);
       }
     }
   };
@@ -148,6 +156,8 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       });
       streamRef.current = stream;
       setMediaReady(!!stream);
+      setLocalStreamUrl(stream?.toURL?.() || null);
+      relayService.attachLocalStreamToPeer(call.peerId || peerId, stream);
       const accepted = relayService.acceptCall(call.id, call.peerId || peerId, call.mode || (isVideo ? 'video' : 'voice'));
       activeCallRef.current = accepted;
       setTransport(accepted.transport || 'relay');
@@ -195,6 +205,16 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         <Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse }] }]}>
           <Avatar name={displayCaller} size={124} ring online={!isCalling && !isRingingIncoming} />
         </Animated.View>
+        {isVideo && (remoteStreamUrl || localStreamUrl) ? (
+          <View style={styles.videoStage}>
+            {remoteStreamUrl ? (
+              <RTCView streamURL={remoteStreamUrl} style={styles.remoteVideo} objectFit="cover" />
+            ) : (
+              <View style={[styles.remoteVideo, styles.videoPlaceholder]}><Text style={styles.videoPlaceholderText}>WAITING FOR VIDEO…</Text></View>
+            )}
+            {localStreamUrl ? <RTCView streamURL={localStreamUrl} style={styles.localVideo} objectFit="cover" mirror /> : null}
+          </View>
+        ) : null}
         <Text style={styles.contactName}>{displayCaller}</Text>
         <Text style={styles.contactStatus}>
           {isRingingIncoming
@@ -295,6 +315,11 @@ const styles = StyleSheet.create({
   },
   spacer: { width: 44 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl },
+  videoStage: { width: '100%', height: 250, marginBottom: Spacing.lg, position: 'relative', borderRadius: 18, overflow: 'hidden', backgroundColor: '#050509' },
+  remoteVideo: { width: '100%', height: '100%' },
+  localVideo: { position: 'absolute', right: 10, top: 10, width: 88, height: 124, borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: Colors.primary },
+  videoPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.surfaceElevated },
+  videoPlaceholderText: { ...Typography.caption, color: Colors.textMuted, fontWeight: '700', letterSpacing: 1 },
   pulseRing: { alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.xl },
   contactName: { ...Typography.h1, color: Colors.textPrimary, textAlign: 'center', marginBottom: Spacing.xs },
   contactStatus: { ...Typography.body, color: Colors.textSecondary, fontWeight: '700', letterSpacing: 1, textAlign: 'center' },
