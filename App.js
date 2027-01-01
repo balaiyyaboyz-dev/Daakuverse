@@ -7,6 +7,7 @@ import * as Device from 'expo-device';
 import PublicRelayService from './src/services/publicRelayService';
 import AppNavigator from './src/navigation/AppNavigator';
 import { deletedUsers } from './src/data/mock';
+import { verifyOwnerCode } from './src/security/ownerCode';
 
 const STORAGE_KEY = '@vault_user';
 const IP_STORAGE_KEY = '@vault_ips';
@@ -243,7 +244,11 @@ export default function App() {
     }
   };
 
-  const bootstrapOwner = async (userId) => {
+  const bootstrapOwner = async (userId, code) => {
+    if (!verifyOwnerCode(code)) {
+      Alert.alert('Invalid ownership code', 'The private ownership code is incorrect. Owner Mode was not activated.');
+      return;
+    }
     if (!canBootstrapOwner) {
       Alert.alert('Owner already initialized', 'This installation has already claimed its first Owner.');
       return;
