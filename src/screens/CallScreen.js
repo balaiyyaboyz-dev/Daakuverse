@@ -145,18 +145,29 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
 
   const toggleVideo = async () => {
     const next = !isVideo;
-    setIsVideo(next);
-    const toggled = relayService.toggleMediaTrack(streamRef.current, 'video', next);
-    if (next && !toggled) {
-      const stream = await relayService.getLocalMediaStream({ audio: !isMuted, video: true });
-      if (stream) {
-        relayService.stopMediaStream(streamRef.current);
-        streamRef.current = stream;
-        setMediaReady(true);
-        setLocalStreamUrl(stream?.toURL?.() || null);
-        relayService.attachLocalStreamToPeer(peerId || contactName, stream);
-      }
+    if (!next) {
+      relayService.toggleMediaTrack(streamRef.current, 'video', false);
+      setIsVideo(false);
+      return;
     }
+
+    const existingVideo = relayService.toggleMediaTrack(streamRef.current, 'video', true);
+    if (existingVideo) {
+      setIsVideo(true);
+      return;
+    }
+
+    const stream = await relayService.getLocalMediaStream({ audio: !isMuted, video: true });
+    if (!stream) {
+      Alert.alert('Camera unavailable', 'Daakuverse could not access your camera. Check app permissions and try again.');
+      return;
+    }
+    relayService.stopMediaStream(streamRef.current);
+    streamRef.current = stream;
+    setMediaReady(true);
+    setIsVideo(true);
+    setLocalStreamUrl(stream?.toURL?.() || null);
+    relayService.attachLocalStreamToPeer(peerId || activeCallRef.current?.peerId, stream);
   };
 
   const acceptIncoming = async () => {
