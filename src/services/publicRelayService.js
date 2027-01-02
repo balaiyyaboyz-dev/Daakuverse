@@ -68,6 +68,8 @@ const ACK_TIMEOUT_MS = 3500;
 const MAX_SEEN_IDS = 500;
 const MAX_OUTBOX = 50;
 const KEY_NAMESPACE = 'DAAKUVERSE_XCHACHA20POLY1305_V1';
+// SEC2 secp256k1 group order (stable constant; Noble Curves v2 no longer exposes CURVE.n).
+const SECP256K1_ORDER = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 const utf8Decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
@@ -163,7 +165,7 @@ function deriveE2EKey(privateKeyHex, remotePublicKeyHex) {
   // BIP-340 x-only identities always represent the even-Y point. Normalize the
   // local scalar to that same point before ECDH, otherwise half of keypairs
   // derive the negated shared secret and cannot decrypt each other's messages.
-  const curveOrder = secp256k1.CURVE.n;
+  const curveOrder = SECP256K1_ORDER;
   const rawScalar = BigInt('0x' + privateKeyHex);
   const normalizedScalar = localCompressed[0] === 3 ? curveOrder - rawScalar : rawScalar;
   const normalizedPrivate = hexToBytes(normalizedScalar.toString(16).padStart(64, '0'));
