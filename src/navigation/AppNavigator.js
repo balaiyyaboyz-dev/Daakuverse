@@ -32,7 +32,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
             <Stack.Screen name="Discover">{(props) => <DiscoverScreen {...props} {...shared} />}</Stack.Screen>
             <Stack.Screen name="CreatePost">{(props) => <CreatePostScreen {...props} userName={user?.name} />}</Stack.Screen>
             <Stack.Screen name="ChatList">
-              {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
+              {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={user?.isTemporaryOwnerSession ? onKillerSwitch : logout} onBootstrapOwner={bootstrapOwner} />}
             </Stack.Screen>
             <Stack.Screen name="ChatRoom">
               {(props) => <ChatRoomScreen key={props.route?.params?.chat?.id || 'chat'} {...props} {...shared} />}
