@@ -1,5 +1,6 @@
 # Local secrets — never commit
 /owner-private-key.json
+/owner-private-key.pem
 
 # Node / Expo generated files
 /node_modules/
