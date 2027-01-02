@@ -22,7 +22,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
         {user && !user.deleted ? (user.isOwner ? (
           <>
             <Stack.Screen name="OwnerApproval">
-              {(props) => <OwnerApprovalScreen {...props} onAccessGranted={grantAccess} deviceAccounts={deviceAccounts} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
+              {(props) => <OwnerApprovalScreen {...props} onAccessGranted={grantAccess} deviceAccounts={deviceAccounts} deviceProfile={deviceProfile} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
             </Stack.Screen>
             <Stack.Screen name="ChatList">
               {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
