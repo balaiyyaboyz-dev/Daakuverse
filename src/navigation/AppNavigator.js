@@ -19,7 +19,7 @@ const Stack = createStackNavigator();
 // functions (not initialParams, whose later changes React Navigation
 // explicitly ignores), so ip/ipApproved/user never go stale.
 export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, grantAccess, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
-  const shared = { userId: user?.id, isOwner: user?.isOwner, ip, ipApproved, onBlock, onReport, onDeleteAccount };
+  const shared = { userId: user?.id, userName: user?.name, userHandle: user?.handle, isOwner: user?.isOwner, ip, ipApproved, onBlock, onReport, onDeleteAccount };
   return (
     <NavigationContainer>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
@@ -30,7 +30,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
             </Stack.Screen>
             <Stack.Screen name="HomeFeed">{(props) => <HomeScreen {...props} {...shared} />}</Stack.Screen>
             <Stack.Screen name="Discover">{(props) => <DiscoverScreen {...props} {...shared} />}</Stack.Screen>
-            <Stack.Screen name="CreatePost" component={CreatePostScreen} />
+            <Stack.Screen name="CreatePost">{(props) => <CreatePostScreen {...props} userName={user?.name} />}</Stack.Screen>
             <Stack.Screen name="ChatList">
               {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
             </Stack.Screen>
