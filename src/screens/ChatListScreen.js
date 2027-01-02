@@ -74,7 +74,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
   const handleAddPeer = () => {
     const pid = relayService.parsePeerIdFromPayload(peerIdInput);
     if (!pid) {
-      Alert.alert('Invalid Peer ID', 'That invite code doesn't look right. Check it and try again.');
+      Alert.alert('Invalid Peer ID', "That invite code doesn't look right. Check it and try again.");
       return;
     }
     relayService.addPeer(pid, { name: 'Peer ' + pid });
