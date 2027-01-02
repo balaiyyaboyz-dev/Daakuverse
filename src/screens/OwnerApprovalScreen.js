@@ -6,9 +6,9 @@ import {
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
 import { GlassCard, NeonText, Avatar } from '../components';
 import relayService from '../services/publicRelayService';
-import { storeOwnerSigningSeed, isOwnerSigningKeyConfigured } from '../security/ownerApprovalAuth';
+import { storeOwnerSigningSeed, isOwnerSigningKeyConfigured } from '../security/ownerApprovalAuth';\nimport { OWNER_PUBLIC_KEY_HEX } from '../security/ownerPublicKey';
 
-const TABS = [
+const OWNER_PUBLIC_KEY_READY = /^[0-9a-f]{64}$/i.test(OWNER_PUBLIC_KEY_HEX || '');\n\nconst TABS = [
   { id: 'requests', label: 'Devices', icon: '◈' },
   { id: 'accounts', label: 'Accounts', icon: '◎' },
   { id: 'locations', label: 'Locations', icon: '◎' },
@@ -313,9 +313,9 @@ export default function OwnerApprovalScreen({
                 Session decisions · <Text style={{ color: Colors.online }}>{approvedCount} approved</Text> · <Text style={{ color: Colors.danger }}>{rejectedCount} rejected</Text>
               </Text>
               <Text style={[styles.summaryText, { color: ownerKeyConfigured ? Colors.online : Colors.warning, marginTop: 8 }]}>
-                {ownerKeyConfigured ? 'OWNER SIGNING KEY READY · APPROVALS AUTHENTICATED' : 'OWNER SIGNING KEY REQUIRED · IMPORT YOUR PRIVATE SEED'}
+                {ownerKeyConfigured ? 'OWNER SIGNING KEY READY · APPROVALS AUTHENTICATED' : OWNER_PUBLIC_KEY_READY ? 'OWNER SIGNING KEY REQUIRED · IMPORT YOUR PRIVATE SEED' : 'OWNER PUBLIC KEY NOT SET · RUN THE SETUP SCRIPT'}
               </Text>
-              {!ownerKeyConfigured && (
+              {!OWNER_PUBLIC_KEY_READY && (\n                <Text style={styles.emptySub}>On your trusted PC, run node setup-owner-keypair.mjs, then commit only src/security/ownerPublicKey.js. Keep owner-private-key.json secret.</Text>\n              )}\n              {OWNER_PUBLIC_KEY_READY && !ownerKeyConfigured && (
                 <>
                   <TextInput
                     style={[styles.searchInput, { marginTop: 10 }]}
