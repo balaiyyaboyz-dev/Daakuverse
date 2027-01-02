@@ -4,7 +4,7 @@ import {
   KeyboardAvoidingView, Platform, Alert,
 } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
-import { MessageBubble, EncryptedBadge, SelfDestructTimer, Avatar, DateChip, EncryptionNotice } from '../components';
+import { MessageBubble, SelfDestructTimer, Avatar, DateChip, EncryptionNotice } from '../components';
 import relayService from '../services/publicRelayService';
 
 export default function ChatRoomScreen({ route, navigation }) {
@@ -135,7 +135,7 @@ export default function ChatRoomScreen({ route, navigation }) {
 
       <View style={styles.options}>
         <View style={styles.optionsLeft}>
-          <EncryptedBadge status="encrypted" />
+          <Text style={{ color: Colors.danger, fontSize: 10, fontWeight: '800' }}>NOT END-TO-END ENCRYPTED</Text>
           <View style={[styles.transportChip, transport === 'webrtc' && styles.transportChipDirect]}>
             <Text style={[styles.transportText, transport === 'webrtc' && styles.transportTextDirect]}>
               {transport === 'webrtc' ? '⚡ DIRECT' : '● CONNECTED'}
@@ -189,7 +189,7 @@ export default function ChatRoomScreen({ route, navigation }) {
             </View>
           </>
         }
-        ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hello securely.</Text>}
+        ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hello.</Text>}
         renderItem={({ item }) => (
           <View style={styles.messageWrapper}>
             <MessageBubble message={item} isOwn={item.isOwn} status={item.status} />
@@ -211,7 +211,7 @@ export default function ChatRoomScreen({ route, navigation }) {
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder={selfDestruct ? 'Self-destruct message (' + destructSeconds + 's)...' : 'Encrypted message...'}
+            placeholder={selfDestruct ? 'Self-destruct message (' + destructSeconds + 's)...' : 'Message...'}
             placeholderTextColor={Colors.textMuted}
             returnKeyType="send"
             onSubmitEditing={sendMessage}
