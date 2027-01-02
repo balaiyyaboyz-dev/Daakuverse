@@ -21,7 +21,9 @@ function decisionBytes(decision) {
     !!decision.permanent,
     Number(decision.timestamp),
   ]);
-  const bytes = new Uint8Array(canonical.length);\n  for (let i = 0; i < canonical.length; i += 1) bytes[i] = canonical.charCodeAt(i);\n  return bytes;
+  const bytes = new Uint8Array(canonical.length);
+  for (let i = 0; i < canonical.length; i += 1) bytes[i] = canonical.charCodeAt(i);
+  return bytes;
 }
 
 export async function storeOwnerSigningSeed(seedHex) {
