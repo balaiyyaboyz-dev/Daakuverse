@@ -1,13 +1,46 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { OWNER_PUBLIC_KEY_HEX } from './ownerPublicKey';
 
-// Only the SHA-256 digest is shipped in the app; the private code is not stored in source.
-const OWNER_CODE_SHA256 = 'c4caadcc1c22774b7161210bf33caec97de04df0c512049e38184062294ea795';
+const OWNER_CODE_DOMAIN = 'DAAKUVERSE_OWNER_BOOTSTRAP_V2';
+
+function hexToBytes(hex) {
+  if (typeof hex !== 'string' || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function todayInIndia() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const values = {};
+  for (const part of parts) {
+    if (part.type !== 'literal') values[part.type] = part.value;
+  }
+  return values.year + '-' + values.month + '-' + values.day;
+}
 
 export function verifyOwnerCode(input) {
-  const code = String(input || '').toUpperCase().replace(/[-\s]/g, '');
-  if (!/^[A-Z2-7]{52}$/.test(code)) return false;
-  const bytes = new Uint8Array(code.length);
-  for (let i = 0; i < code.length; i += 1) bytes[i] = code.charCodeAt(i);
-  return bytesToHex(sha256(bytes)) === OWNER_CODE_SHA256;
+  try {
+    if (typeof OWNER_PUBLIC_KEY_HEX !== 'string' || !/^[0-9a-f]{64}$/i.test(OWNER_PUBLIC_KEY_HEX)) return false;
+    const code = String(input || '').trim();
+    const match = /^(\d{4}-\d{2}-\d{2})\.([0-9a-f]{128})$/i.exec(code);
+    if (!match || match[1] !== todayInIndia()) return false;
+
+    const publicKey = hexToBytes(OWNER_PUBLIC_KEY_HEX);
+    const signature = hexToBytes(match[2]);
+    const message = OWNER_CODE_DOMAIN + '|' + match[1];
+    const messageBytes = new Uint8Array(message.length);
+    for (let i = 0; i < message.length; i += 1) messageBytes[i] = message.charCodeAt(i);
+
+    return !!(publicKey && signature && ed25519.verify(signature, messageBytes, publicKey));
+  } catch {
+    return false;
+  }
 }
