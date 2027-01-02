@@ -264,7 +264,7 @@ export default function App() {
       name: account.name,
       about: account.about,
       isOwner: !!isOwner,
-      deviceApproved: true,
+      deviceApproved: !!deviceApproved,
       createdAt: now,
       expiresAt: null,
       ip,
