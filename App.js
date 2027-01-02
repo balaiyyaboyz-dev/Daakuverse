@@ -274,7 +274,7 @@ export default function App() {
     Alert.alert('Account created', 'Your account is ready on this approved device.');
   };
 
-  const bootstrapOwner = async (fullName, code, about) => {
+  const bootstrapOwner = async (fullName, code, about, requestedHandle) => {
     if (!verifyOwnerCode(code)) {
       Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect. Owner Mode was not activated.');
       return;
@@ -282,7 +282,7 @@ export default function App() {
     try {
       await approveDevice(fullName, about);
       const base = String(fullName || 'owner').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-      await createAccount(fullName, about, base || 'owner', true);
+      await createAccount(fullName, about, requestedHandle || base || 'owner', true);
     } catch {
       Alert.alert('Setup failed', 'The device profile could not be saved. Please try again.');
     }
