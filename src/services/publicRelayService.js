@@ -304,6 +304,7 @@ class PublicRelayService {
         this.lobbyPosts = parsed.lobbyPosts || [];
         this.outboxQueue = Array.isArray(parsed.outboxQueue) ? parsed.outboxQueue.slice(-MAX_OUTBOX) : [];
         this.pendingAccessRequest = parsed.pendingAccessRequest || null;
+        this.accessRequests = Array.isArray(parsed.accessRequests) ? parsed.accessRequests.slice(0, 500) : [];
         this.blockedPeers = parsed.blockedPeers && typeof parsed.blockedPeers === 'object' ? parsed.blockedPeers : {};
         this.safetyReports = Array.isArray(parsed.safetyReports) ? parsed.safetyReports.slice(-200) : [];
       }
@@ -322,6 +323,7 @@ class PublicRelayService {
         lobbyPosts: this.lobbyPosts,
         outboxQueue: this.outboxQueue.slice(-MAX_OUTBOX),
         pendingAccessRequest: this.pendingAccessRequest,
+        accessRequests: this.accessRequests.slice(0, 500),
         blockedPeers: this.blockedPeers,
         safetyReports: this.safetyReports.slice(-200),
       }));
@@ -616,6 +618,7 @@ class PublicRelayService {
     this.peerPublicKeys[verifiedPeerId] = ev.pubkey;
     if (!this.peers[verifiedPeerId]) this.addPeer(verifiedPeerId, { name: 'Peer ' + verifiedPeerId, publicKey: ev.pubkey });
     else this.peers[verifiedPeerId].publicKey = ev.pubkey;
+    this.persistState();
     if (msg.t === 'id') this.notifyListeners({ type: 'peer_identity', peerId: verifiedPeerId, publicKey: ev.pubkey });
 
     const type = msg.t;
@@ -679,15 +682,16 @@ class PublicRelayService {
       const req = {
         id: msg.rid || ev.id,
         peerId: msg.f,
-        name: msg.n || 'Unknown',
-        handle: msg.h || '',
-        about: msg.about || '',
-        ip: msg.ip || 'unknown',
-        device: msg.dev || null,
+        name: 'Device ' + msg.f,
+        handle: 'Pseudonymous request',
+        about: '',
+        ip: '',
+        device: 'Device',
         joinedAt: msg.ts || ev.created_at * 1000,
         live: true,
       };
       this.accessRequests = [req, ...this.accessRequests.filter((r) => r.peerId !== req.peerId)];
+      this.persistState();
       this.notifyListeners({ type: 'access_request', request: req });
     } else if (type === 'ad') {
       const decision = { ownerPeerId: msg.f, targetPeerId: msg.to, requestId: msg.rid, approved: !!msg.ok, permanent: !!msg.perm, timestamp: msg.ts, ownerSignature: msg.osig };
@@ -1557,6 +1561,7 @@ class PublicRelayService {
     const sent = this.broadcastToRelays({ t: 'ad', f: decision.ownerPeerId, to: decision.targetPeerId, rid: decision.requestId, ok: decision.approved, perm: decision.permanent, ts: decision.timestamp, osig: ownerSignature }, { targetPeerId: decision.targetPeerId, topic: OWNER_CHANNEL_TOPIC, fanout: true });
     if (!sent) throw new Error('No relay is currently available. The signed decision was not sent.');
     this.accessRequests = this.accessRequests.filter((r) => r.peerId !== decision.targetPeerId);
+    await this.persistState();
     return true;
   }
 
