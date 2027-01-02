@@ -1512,6 +1512,7 @@ class PublicRelayService {
       text,
       topic: ANON_LOBBY_TOPIC,
       community: meta.community || 'r/void',
+      authorName: meta.authorName || null,
       from: this.getPeerId(),
       peerId: this.activeAnonymousPeer || null,
       createdAt: new Date().toISOString(),
