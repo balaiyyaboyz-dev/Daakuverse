@@ -20,40 +20,9 @@ const SORTS = [
   { id: 'top', label: 'Top' },
 ];
 
-const SEED_POSTS = [
-  {
-    id: 'p1', community: 'r/void', color: Colors.accent, author: 'u/anon_7f2', time: '2h',
-    title: 'Dead drop moved again', score: 128,
-    text: 'Sector 7 locker is empty. New coordinates in the usual place — check your encrypted thread before 18:00.',
-    commentCount: 2,
-    commentsList: [
-      { id: 'c1', author: 'u/anon_91', time: '1h', text: 'Confirmed, received.' },
-      { id: 'c2', author: 'u/anon_03', time: '44m', text: 'Switching channels now.' },
-    ],
-  },
-  {
-    id: 'p2', community: 'r/signals', color: Colors.secondary, author: 'u/anon_44', time: '5h',
-    title: 'They are watching — rotate keys',
-    score: 342,
-    text: 'Reminder for everyone in temporary accounts: rotate your channel keys weekly and never reuse handles across hubs.',
-    commentCount: 1,
-    commentsList: [
-      { id: 'c3', author: 'u/anon_7f2', time: '4h', text: 'Guide pinned in r/signals wiki.' },
-    ],
-  },
-  {
-    id: 'p3', community: 'r/deaddrop', color: Colors.warning, author: 'u/anon_12', time: '1d',
-    title: 'Package delivered',
-    score: 86,
-    text: 'Anonymous broadcast channel active. Viewer transmission received and logged. Keep it brief, keep it clean.',
-    commentCount: 0,
-    commentsList: [],
-  },
-];
-
 export default function AnonymousChatScreen({ navigation, route }) {
   const preferredPeerIds = route?.params?.preferredPeerIds || [];
-  const [posts, setPosts] = useState(SEED_POSTS);
+  const [posts, setPosts] = useState([]);
   const [input, setInput] = useState('');
   const [community, setCommunity] = useState('all');
   const [sort, setSort] = useState('best');
@@ -106,7 +75,7 @@ export default function AnonymousChatScreen({ navigation, route }) {
     setMatchedPeerId(nextPeer);
     setLobbyStatus(nextPeer ? 'matched' : 'waiting');
     if (nextPeer) {
-      setPosts(SEED_POSTS);
+      setPosts([]);
     } else {
       Alert.alert(
         'Searching lobby',
