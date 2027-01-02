@@ -106,7 +106,7 @@ export default function OwnerApprovalScreen({
           req,
           ...prev.filter((r) => !(r.live && r.peerId === req.peerId)),
         ]);
-        setLastAction('New live request from ' + req.name + ' (#' + req.peerId + ')');
+        setLastAction('New pseudonymous device request · #' + req.peerId);
       }
     });
     const timer = setInterval(refresh, 4000);
@@ -347,9 +347,9 @@ export default function OwnerApprovalScreen({
                     {item.handle}{item.peerId ? ' · #' + item.peerId : ''}
                   </Text>
                   <Text style={styles.requestMeta}>
-                    {item.device || 'Device'} · IP: {item.ip || ip || 'unknown'} · {formatRelative(item.joinedAt)}
+                    Pseudonymous device request · {formatRelative(item.joinedAt)}
                   </Text>
-                  {!!item.about && <Text style={styles.requestMeta}>About: {item.about}</Text>}
+                  <Text style={styles.requestMeta}>Only the device ID and request token are visible. Personal details are not transmitted.</Text>
                 </View>
               </View>
               <View style={styles.requestActions}>
@@ -366,7 +366,7 @@ export default function OwnerApprovalScreen({
             <View style={styles.empty}>
               <Text style={styles.emptyIcon}>◈</Text>
               <NeonText style={styles.emptyText}>NO PENDING REQUESTS</NeonText>
-              <Text style={styles.emptySub}>All identity requests have been cleared.</Text>
+              <Text style={styles.emptySub}>No device requests are currently visible. A requester can resend while this device is online.</Text>
             </View>
           }
         />
