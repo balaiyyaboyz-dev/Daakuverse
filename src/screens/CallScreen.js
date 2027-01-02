@@ -86,7 +86,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       streamRef.current = stream;
       try {
         InCallManager.start({ media: isVideo ? 'video' : 'audio' });
-        InCallManager.setSpeakerphoneOn(isVideo);
+        InCallManager.setForceSpeakerphoneOn(isVideo);
         setIsSpeakerOn(isVideo);
       } catch (error) {
         Alert.alert('Audio setup warning', 'The call audio route could not be initialized on this device.');
@@ -150,7 +150,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
   const toggleSpeaker = () => {
     const next = !isSpeakerOn;
     try {
-      InCallManager.setSpeakerphoneOn(next);
+      InCallManager.setForceSpeakerphoneOn(next);
       setIsSpeakerOn(next);
     } catch {
       Alert.alert('Audio route unavailable', 'Daakuverse could not change the speaker route on this device.');
@@ -188,7 +188,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     setIsVideo(true);
     try {
       InCallManager.start({ media: 'video' });
-      InCallManager.setSpeakerphoneOn(true);
+      InCallManager.setForceSpeakerphoneOn(true);
       setIsSpeakerOn(true);
     } catch { /* keep current native audio route */ }
     setLocalStreamUrl(stream?.toURL?.() || null);
@@ -209,7 +209,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       streamRef.current = stream;
       try {
         InCallManager.start({ media: (call.mode === 'video' || isVideo) ? 'video' : 'audio' });
-        InCallManager.setSpeakerphoneOn((call.mode === 'video' || isVideo));
+        InCallManager.setForceSpeakerphoneOn((call.mode === 'video' || isVideo));
         setIsSpeakerOn((call.mode === 'video' || isVideo));
       } catch {
         Alert.alert('Audio setup warning', 'The call audio route could not be initialized on this device.');
