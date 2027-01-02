@@ -336,7 +336,7 @@ export default function OwnerApprovalScreen({
           contentContainerStyle={styles.listPad}
           ListHeaderComponent={
             <View style={styles.sessionSummary}>
-              <Text style={styles.summaryText}>Accounts recorded on this installation. Accounts can be deleted and recreated; device approval remains separate.</Text>
+              <Text style={styles.summaryText}>Account history recorded on this same installation. Deleted accounts remain listed and usernames can be reused. Accounts on other devices are not synced to this list yet.</Text>
             </View>
           }
           renderItem={({ item }) => (
