@@ -1482,6 +1482,13 @@ class PublicRelayService {
     // Never publish names, introductions, IP addresses or device details to public relays.
     const payload = { t: 'ar', rid, f: this.getPeerId(), ts: req.joinedAt };
     const sent = this.broadcastToRelays(payload, { topic: OWNER_CHANNEL_TOPIC, fanout: true });
+    this.pendingAccessRequest = {
+      ...this.pendingAccessRequest,
+      status: sent ? 'sent' : 'not_sent',
+      sentAt: sent ? Date.now() : null,
+    };
+    await this.persistState();
+    this.notifyListeners({ type: 'pending_access_request_updated', request: this.getPendingAccessRequest() });
     return { id: rid, sent, onlineCount: this.relayConnections.length };
   }
 
