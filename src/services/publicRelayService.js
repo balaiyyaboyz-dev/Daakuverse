@@ -1380,6 +1380,16 @@ class PublicRelayService {
       );
       if (mediaDevices && typeof mediaDevices.getUserMedia === 'function') {
         const stream = await mediaDevices.getUserMedia({ audio, video });
+        const audioTracks = typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
+        const videoTracks = typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks() : [];
+        // Do not report a successful call setup if the native capture layer
+        // returned a stream without the requested real media tracks.
+        if ((audio && audioTracks.length === 0) || (video && videoTracks.length === 0)) {
+          this.stopMediaStream(stream);
+          return null;
+        }
+        audioTracks.forEach((track) => { track.enabled = true; });
+        videoTracks.forEach((track) => { track.enabled = true; });
         this.localMediaStream = stream;
         return stream;
       }
