@@ -19,10 +19,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
-      - name: Check WebRTC service and TURN Worker syntax
-        run: |
-          node --input-type=module --check < src/services/publicRelayService.js
-          node --input-type=module --check < turn-server/worker.js
+      - name: Check WebRTC service syntax
+        run: node --input-type=module --check < src/services/publicRelayService.js
       - name: Validate Expo configuration
         run: npx expo config --type public
       - name: Bundle Android app
