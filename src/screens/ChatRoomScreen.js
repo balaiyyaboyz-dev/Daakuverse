@@ -135,7 +135,7 @@ export default function ChatRoomScreen({ route, navigation }) {
 
       <View style={styles.options}>
         <View style={styles.optionsLeft}>
-          <Text style={{ color: Colors.warning, fontSize: 10, fontWeight: '800' }}>END-TO-END ENCRYPTED · NOT AUDITED</Text>
+          <Text style={{ color: Colors.warning, fontSize: 10, fontWeight: '800' }}>EXPERIMENTAL E2E · NOT AUDITED</Text>
           <View style={[styles.transportChip, transport === 'webrtc' && styles.transportChipDirect]}>
             <Text style={[styles.transportText, transport === 'webrtc' && styles.transportTextDirect]}>
               {transport === 'webrtc' ? '⚡ DIRECT' : '● CONNECTED'}
@@ -183,7 +183,7 @@ export default function ChatRoomScreen({ route, navigation }) {
         ListHeaderComponent={
           <>
             <DateChip label="TODAY" />
-            <EncryptionNotice text="Connection is handled automatically. Message security has not yet been independently audited, so avoid sharing highly sensitive information." />
+            <EncryptionNotice text="Messages use peer-key ECDH and authenticated encryption. This implementation is experimental and has not been independently audited; avoid sharing highly sensitive information." />
             <View style={styles.retentionNotice}>
               <Text style={styles.retentionNoticeText}>OWNER ARCHIVE NOTICE: Messages may be retained in an Owner archive on this device, including messages with self-destruct enabled. The archive is local to this device and is not automatically synced to other devices.</Text>
             </View>
