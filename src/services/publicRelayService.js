@@ -1496,19 +1496,29 @@ class PublicRelayService {
     return this.pendingAccessRequest ? { ...this.pendingAccessRequest } : null;
   }
 
-  clearPendingAccessRequest(requestId) {
+  async clearPendingAccessRequest(requestId) {
     if (!this.pendingAccessRequest) return false;
     if (requestId && this.pendingAccessRequest.id !== requestId) return false;
+    const previous = this.pendingAccessRequest;
     this.pendingAccessRequest = null;
-    this.persistState();
+    const persisted = await this.persistState();
+    if (!persisted) {
+      this.pendingAccessRequest = previous;
+      return false;
+    }
     this.notifyListeners({ type: 'pending_access_request_cleared' });
     return true;
   }
 
-  markPendingAccessRequestDeclined(requestId) {
+  async markPendingAccessRequestDeclined(requestId) {
     if (!this.pendingAccessRequest || this.pendingAccessRequest.id !== requestId) return false;
-    this.pendingAccessRequest = { ...this.pendingAccessRequest, status: 'declined', declinedAt: Date.now() };
-    this.persistState();
+    const previous = this.pendingAccessRequest;
+    this.pendingAccessRequest = { ...previous, status: 'declined', declinedAt: Date.now() };
+    const persisted = await this.persistState();
+    if (!persisted) {
+      this.pendingAccessRequest = previous;
+      return false;
+    }
     this.notifyListeners({ type: 'pending_access_request_updated', request: this.getPendingAccessRequest() });
     return true;
   }
