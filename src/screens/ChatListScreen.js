@@ -136,7 +136,9 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     });
   };
   const goTab = (id) => {
-    if (id === 'home' || id === 'discover' || id === 'create') navigation.navigate('AnonymousChat');
+    if (id === 'home') navigation.navigate('HomeFeed');
+    else if (id === 'discover') navigation.navigate('Discover');
+    else if (id === 'create') navigation.navigate('CreatePost');
     else if (id === 'profile') navigation.navigate('Profile');
   };
 
