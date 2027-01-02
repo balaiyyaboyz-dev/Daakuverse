@@ -348,12 +348,10 @@ class PublicRelayService {
   // Nostr NIP-01 Event Signing & Verification
   // ------------------------------------------------------------------
   createSignedEvent(kind, tags, contentString) {
-    if (!this.localKeyPair || !isValidHexKey(this.localKeyPair.privateKey)) {
-      const sk = generatePrivateKeyBytes();
-      this.localKeyPair = {
-        privateKey: bytesToHex(sk),
-        publicKey: bytesToHex(schnorr.getPublicKey(sk)),
-      };
+    if (!this.localKeyPair || !isValidHexKey(this.localKeyPair.privateKey) ||
+        !isValidHexKey(this.localKeyPair.publicKey) ||
+        bytesToHex(schnorr.getPublicKey(hexToBytes(this.localKeyPair.privateKey))) !== this.localKeyPair.publicKey) {
+      throw new Error('Device identity is not initialized or is inconsistent. Initialize the relay service before sending.');
     }
     const createdAt = Math.floor(Date.now() / 1000);
     const pubkey = this.localKeyPair.publicKey;
