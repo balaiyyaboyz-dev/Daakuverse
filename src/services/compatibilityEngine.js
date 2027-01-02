@@ -30,5 +30,5 @@ export function analyzeIssueText(input=''){
   {category:'account',words:['login','sign in','account','approval','passcode','owner code','expired','deleted']}
  ];
  const ranked=rules.map(r=>({category:r.category,hits:r.words.filter(w=>text.includes(w))})).sort((a,b)=>b.hits.length-a.hits.length);
- return ranked[0]?.hits.length?{...getIssueGuidance(ranked[0].category),category:ranked[0].category,matchedTerms:ranked[0].hits,confidence:Math.min(.9,.45+ranked[0].hits.length*.12)}:{...getIssueGuidance('other'),category:'other',matchedTerms:[],confidence:.25};
+ return ranked[0]?.hits.length?{...getIssueGuidance(ranked[0].category),category:ranked[0].category,matchedTerms:ranked[0].hits}:{...getIssueGuidance('other'),category:'other',matchedTerms:[]};
 }
