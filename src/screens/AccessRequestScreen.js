@@ -8,18 +8,20 @@ import { verifyOwnerCode } from '../security/ownerCode';
 export default function AccessRequestScreen({
   route,
   deviceApproved: deviceApprovedProp,
+  deviceProfile: deviceProfileProp,
   onDeviceApproved: onDeviceApprovedProp,
   onCreateAccount: onCreateAccountProp,
   onBootstrapOwner: onBootstrapOwnerProp,
   ip: ipProp,
 }) {
   const deviceApproved = deviceApprovedProp ?? route?.params?.deviceApproved ?? false;
+  const deviceProfile = deviceProfileProp ?? route?.params?.deviceProfile ?? null;
   const onDeviceApproved = onDeviceApprovedProp ?? route?.params?.onDeviceApproved;
   const onCreateAccount = onCreateAccountProp ?? route?.params?.onCreateAccount;
   const onBootstrapOwner = onBootstrapOwnerProp ?? route?.params?.onBootstrapOwner;
   const ip = ipProp ?? route?.params?.ip;
-  const [name, setName] = useState('');
-  const [about, setAbout] = useState('');
+  const [name, setName] = useState(() => deviceProfile?.fullName || '');
+  const [about, setAbout] = useState(() => deviceProfile?.about || '');
   const [handle, setHandle] = useState('');
   const [ownerCode, setOwnerCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -83,6 +85,14 @@ export default function AccessRequestScreen({
       Alert.alert('Missing details', 'Enter your name and a username to create this account.');
       return;
     }
+    if (ownerCode.trim()) {
+      if (!verifyOwnerCode(ownerCode.trim())) {
+        Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect.');
+        return;
+      }
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner(name.trim(), ownerCode.trim(), about.trim());
+      return;
+    }
     if (typeof onCreateAccount === 'function') onCreateAccount(name.trim(), about.trim(), cleanHandle, false);
   };
 
@@ -109,6 +119,8 @@ export default function AccessRequestScreen({
             <>
               <Text style={styles.label}>USERNAME</Text>
               <TextInput style={styles.input} value={handle} onChangeText={setHandle} placeholder="Choose a username" placeholderTextColor={Colors.textMuted} autoCapitalize="none" autoCorrect={false} />
+              <Text style={styles.label}>OWNER PASSCODE (OPTIONAL)</Text>
+              <TextInput style={styles.input} value={ownerCode} onChangeText={setOwnerCode} placeholder="Enter only if you are an Owner" placeholderTextColor={Colors.textMuted} secureTextEntry autoCapitalize="none" autoCorrect={false} />
               <TouchableOpacity style={styles.button} onPress={createUserAccount}>
                 <Text style={styles.buttonText}>CREATE ACCOUNT</Text>
               </TouchableOpacity>
