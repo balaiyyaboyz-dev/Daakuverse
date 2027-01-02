@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView, Alert } from 'react-native';
 import { RTCView } from '@stream-io/react-native-webrtc';
+import InCallManager from 'react-native-incall-manager';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, EncryptedBadge } from '../components';
 import relayService from '../services/publicRelayService';
@@ -23,6 +24,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
   const [isRingingIncoming, setIsRingingIncoming] = useState(!!initialIncoming);
   const [isCalling, setIsCalling] = useState(!initialIncoming);
   const [isMuted, setIsMuted] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState((initialIncoming?.mode || modeParam) === 'video');
   const [isVideo, setIsVideo] = useState((initialIncoming?.mode || modeParam) === 'video');
   const [transport, setTransport] = useState(() =>
     peerId ? relayService.getPeerTransport(peerId) : 'relay'
@@ -41,6 +43,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     closingRef.current = true;
     relayService.stopMediaStream(streamRef.current);
     streamRef.current = null;
+    try { InCallManager.stop(); } catch { /* native audio session may not be active */ }
     if (typeof onEnd === 'function') onEnd();
     else navigation.goBack();
   };
@@ -81,6 +84,13 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         return;
       }
       streamRef.current = stream;
+      try {
+        InCallManager.start({ media: isVideo ? 'video' : 'audio' });
+        InCallManager.setSpeakerphoneOn(isVideo);
+        setIsSpeakerOn(isVideo);
+      } catch (error) {
+        Alert.alert('Audio setup warning', 'The call audio route could not be initialized on this device.');
+      }
       setMediaReady(true);
       setLocalStreamUrl(stream?.toURL?.() || null);
 
@@ -124,6 +134,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       unsubscribe();
       relayService.stopMediaStream(streamRef.current);
       streamRef.current = null;
+      try { InCallManager.stop(); } catch { /* native audio session may not be active */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -135,6 +146,16 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, [isCalling, isRingingIncoming]);
+
+  const toggleSpeaker = () => {
+    const next = !isSpeakerOn;
+    try {
+      InCallManager.setSpeakerphoneOn(next);
+      setIsSpeakerOn(next);
+    } catch {
+      Alert.alert('Audio route unavailable', 'Daakuverse could not change the speaker route on this device.');
+    }
+  };
 
   const toggleMute = () => {
     const next = !isMuted;
@@ -165,6 +186,11 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     streamRef.current = stream;
     setMediaReady(true);
     setIsVideo(true);
+    try {
+      InCallManager.start({ media: 'video' });
+      InCallManager.setSpeakerphoneOn(true);
+      setIsSpeakerOn(true);
+    } catch { /* keep current native audio route */ }
     setLocalStreamUrl(stream?.toURL?.() || null);
     relayService.attachLocalStreamToPeer(peerId || activeCallRef.current?.peerId, stream);
   };
@@ -181,6 +207,13 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         return;
       }
       streamRef.current = stream;
+      try {
+        InCallManager.start({ media: (call.mode === 'video' || isVideo) ? 'video' : 'audio' });
+        InCallManager.setSpeakerphoneOn((call.mode === 'video' || isVideo));
+        setIsSpeakerOn((call.mode === 'video' || isVideo));
+      } catch {
+        Alert.alert('Audio setup warning', 'The call audio route could not be initialized on this device.');
+      }
       setMediaReady(true);
       setLocalStreamUrl(stream?.toURL?.() || null);
       relayService.attachLocalStreamToPeer(call.peerId || peerId, stream);
@@ -292,6 +325,16 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
               <Text style={styles.controlIcon}>{isMuted ? '🔇' : '🎙'}</Text>
             </TouchableOpacity>
             <Text style={[styles.controlLabel, isMuted && styles.controlLabelActive]}>{isMuted ? 'UNMUTE' : 'MUTE'}</Text>
+          </View>
+          <View style={styles.controlItem}>
+            <TouchableOpacity
+              style={[styles.controlBtn, isSpeakerOn && styles.controlBtnActive]}
+              onPress={toggleSpeaker}
+              accessibilityLabel={isSpeakerOn ? 'Use earpiece' : 'Use speaker'}
+            >
+              <Text style={styles.controlIcon}>{isSpeakerOn ? '🔊' : '📞'}</Text>
+            </TouchableOpacity>
+            <Text style={[styles.controlLabel, isSpeakerOn && styles.controlLabelActive]}>{isSpeakerOn ? 'SPEAKER' : 'EARPIECE'}</Text>
           </View>
           <View style={styles.controlItem}>
             <TouchableOpacity
