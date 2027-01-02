@@ -19,3 +19,16 @@ const issueGuides={
  other:{title:'General support',steps:['Describe what happened and what you expected.','Try restarting the app.','Send a report with the screen name and steps to reproduce.'],urgency:'normal'}
 };
 export function getIssueGuidance(category){return issueGuides[category]||issueGuides.other;}
+
+export function analyzeIssueText(input=''){
+ const text=String(input).toLowerCase();
+ const rules=[
+  {category:'safety',words:['harass','threat','bully','stalk','abuse','impersonat','blackmail','unsafe']},
+  {category:'privacy',words:['privacy','leak','exposed','hacked','unauthorized','accessed my','data stolen','tracking']},
+  {category:'wellbeing',words:['overwhelmed','anxious','stress','upset','addicted','distress','panic','unsafe with myself']},
+  {category:'connection',words:['offline','connect','network','internet','message stuck','not sending','call drop','disconnect']},
+  {category:'account',words:['login','sign in','account','approval','passcode','owner code','expired','deleted']}
+ ];
+ const ranked=rules.map(r=>({category:r.category,hits:r.words.filter(w=>text.includes(w))})).sort((a,b)=>b.hits.length-a.hits.length);
+ return ranked[0]?.hits.length?{...getIssueGuidance(ranked[0].category),category:ranked[0].category,matchedTerms:ranked[0].hits,confidence:Math.min(.9,.45+ranked[0].hits.length*.12)}:{...getIssueGuidance('other'),category:'other',matchedTerms:[],confidence:.25};
+}
