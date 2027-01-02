@@ -12,6 +12,7 @@ const TABS = [
   { id: 'accounts', label: 'Accounts', icon: '◎' },
   { id: 'locations', label: 'Locations', icon: '◎' },
   { id: 'logs', label: 'Chat Logs', icon: '▤' },
+  { id: 'reports', label: 'Reports', icon: '⚑' },
   { id: 'relays', label: 'Relays', icon: '⚡' },
 ];
 
@@ -77,6 +78,7 @@ export default function OwnerApprovalScreen({
   const [lastAction, setLastAction] = useState('');
   const [ipQuery, setIpQuery] = useState('');
   const [ownerChats, setOwnerChats] = useState(() => relayService.getOwnerArchiveChats());
+  const [safetyReports, setSafetyReports] = useState(() => relayService.getSafetyReports());
   const [selectedChatId, setSelectedChatId] = useState(() => relayService.getOwnerArchiveChats()[0]?.id || null);
   const [selectedIp, setSelectedIp] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -87,11 +89,12 @@ export default function OwnerApprovalScreen({
       setRelayHealth(relayService.getRelayHealth());
       const archivedChats = relayService.getOwnerArchiveChats();
       setOwnerChats(archivedChats);
+      setSafetyReports(relayService.getSafetyReports());
       setSelectedChatId((current) => current || archivedChats[0]?.id || null);
     };
     const unsubscribe = relayService.subscribe((event) => {
       if (!event) return;
-      if (event.type === 'owner_archive_updated' || event.type === 'message_removed' || event.type === 'message_expired' || event.type === 'relay_health' || event.type === 'lan_discovery') {
+      if (event.type === 'owner_archive_updated' || event.type === 'message_removed' || event.type === 'message_expired' || event.type === 'relay_health' || event.type === 'lan_discovery' || event.type === 'safety_report_saved') {
         refresh();
       } else if (event.type === 'access_request' && event.request) {
         const req = event.request;
@@ -562,6 +565,27 @@ export default function OwnerApprovalScreen({
                   {!!m.selfDestruct && <Text style={styles.logTime}>SELF-DESTRUCT MESSAGE · RETAINED IN OWNER ARCHIVE</Text>}
                 </View>
               ))}
+            </View>
+          )}
+        </ScrollView>
+      )}
+
+      {activeTab === 'reports' && (
+        <ScrollView contentContainerStyle={styles.listPad}>
+          <Text style={styles.sectionHeader}>SAFETY REPORTS · THIS DEVICE ONLY</Text>
+          <Text style={styles.emptySub}>These reports are saved locally on this installation. They are not delivered to Owners on other devices until an authenticated reporting destination is configured.</Text>
+          {safetyReports.map((report) => (
+            <GlassCard key={report.id} style={styles.requestCard}>
+              <Text style={styles.requestName}>REPORT · {formatRelative(report.createdAt)}</Text>
+              <Text style={styles.requestMeta}>{report.details}</Text>
+              <Text style={styles.requestMeta}>Status: saved locally · not remotely delivered</Text>
+            </GlassCard>
+          ))}
+          {safetyReports.length === 0 && (
+            <View style={styles.empty}>
+              <Text style={styles.emptyIcon}>⚑</Text>
+              <NeonText style={styles.emptyText}>NO SAFETY REPORTS</NeonText>
+              <Text style={styles.emptySub}>Reports saved on this installation will appear here.</Text>
             </View>
           )}
         </ScrollView>
