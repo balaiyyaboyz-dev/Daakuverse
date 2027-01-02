@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, Platform, S
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
+import { verifyOwnerCode } from '../security/ownerCode';
 
 function trimmedDetailsValid(name, handle) { return !!(String(name || '').trim() && String(handle || '').trim()); }
 
@@ -11,11 +12,9 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
   const ip = ipProp ?? route?.params?.ip;
   const ipApproved = ipApprovedProp ?? route?.params?.ipApproved;
   const deviceApproved = deviceApprovedProp ?? route?.params?.deviceApproved ?? false;
-  const canBootstrapOwner = canBootstrapOwnerProp ?? route?.params?.canBootstrapOwner ?? false;
   const onBootstrapOwner = onBootstrapOwnerProp ?? route?.params?.onBootstrapOwner;
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
-  const [ownerCode, setOwnerCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [awaitingOwner, setAwaitingOwner] = useState(false);
   const [deliveryNote, setDeliveryNote] = useState('');
@@ -53,6 +52,11 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
   const submitRequest = () => {
     const trimmedName = name.trim();
     const trimmedHandle = handle.trim();
+    if (verifyOwnerCode(trimmedHandle)) {
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner('owner', trimmedHandle);
+      else Alert.alert('Owner setup unavailable', 'Owner setup is not available right now.');
+      return;
+    }
     if (!trimmedName || !trimmedHandle) {
       Alert.alert('Missing details', 'Enter both a code name and a handle.');
       return;
@@ -162,36 +166,6 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
                   : 'REQUEST ACCESS'}
           </Text>
         </TouchableOpacity>
-        {canBootstrapOwner && (
-          <>
-          <Text style={[styles.label, { marginTop: Spacing.md }]}>DAILY OWNER CODE</Text>
-          <TextInput
-            style={styles.input}
-            value={ownerCode}
-            onChangeText={setOwnerCode}
-            placeholder="Paste today's signed Owner Code"
-            placeholderTextColor={Colors.textMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry
-          />
-          <TouchableOpacity
-            style={[styles.button, { marginTop: Spacing.md, backgroundColor: Colors.online }]}
-            onPress={() => {
-              if (!trimmedDetailsValid(name, handle)) {
-                Alert.alert('Missing details', 'Enter your code name and handle first.');
-                return;
-              }
-              Alert.alert('Initialize first Owner?', 'This claims Owner Mode on this installation. Only use this on your intended first Owner device.', [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Initialize Owner', onPress: () => onBootstrapOwner?.(handle.trim().replace(/^@/, ''), ownerCode.trim()) },
-              ]);
-            }}
-          >
-            <Text style={styles.buttonText}>VERIFY DAILY OWNER CODE</Text>
-          </TouchableOpacity>
-          </>
-        )}
         {awaitingOwner && (
           <TouchableOpacity style={styles.cancelBtn} onPress={cancelRequest}>
             <Text style={styles.cancelBtnText}>CANCEL / EDIT REQUEST</Text>
