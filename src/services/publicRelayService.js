@@ -253,7 +253,7 @@ class PublicRelayService {
   async initLocalKeypair() {
     if (this.localKeyPair && isValidHexKey(this.localKeyPair.privateKey) && this.peerId) return;
     const secureKey = 'daakuverse.device.identity-keypair.v1';
-    let stored = await SecureStore.getItemAsync(secureKey);
+    let stored = await SecureStore.getItemAsync(secureKey, { keychainService: 'daakuverse-device-identity' });
     if (!stored) {
       // One-time migration from the old AsyncStorage location.
       const legacy = await AsyncStorage.getItem(STORAGE_KEYS.KEYPAIR);
