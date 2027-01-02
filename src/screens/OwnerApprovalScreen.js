@@ -39,7 +39,6 @@ function relayStatusColor(status) {
 export default function OwnerApprovalScreen({
   route,
   navigation,
-  onAccessGranted: onAccessGrantedProp,
   onKillerSwitch: onKillerSwitchProp,
   ip: ipProp,
   ipApproved: ipApprovedProp,
@@ -51,7 +50,6 @@ export default function OwnerApprovalScreen({
   deviceAccounts: deviceAccountsProp,
   deviceProfile: deviceProfileProp,
 }) {
-  const onAccessGranted = onAccessGrantedProp ?? route?.params?.onAccessGranted;
   const onKillerSwitch = onKillerSwitchProp ?? route?.params?.onKillerSwitch;
   const ip = ipProp ?? route?.params?.ip;
   const ipApproved = ipApprovedProp ?? route?.params?.ipApproved;
@@ -120,8 +118,8 @@ export default function OwnerApprovalScreen({
     if (item.live && item.peerId) {
       relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
       relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
-    } else if (typeof onAccessGranted === 'function') {
-      // Avoid demoting owner when approving mock entries inside Owner Console
+    } else {
+      // Mock/local entries are added directly; live requests use the signed decision path.
       relayService.addPeer(item.id.slice(0, 6).toUpperCase(), { name: item.name, status: 'relay' });
     }
     setRequests((prev) => prev.filter((r) => r.id !== item.id));
