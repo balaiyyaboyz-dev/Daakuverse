@@ -93,8 +93,8 @@ export default function ChatRoomScreen({ route, navigation }) {
       setNow(Date.now());
       setMessages([...relayService.getChatMessages(chatId, chat?.messages || [])]);
       scrollEnd();
-    } catch {
-      Alert.alert('Not ready', 'Encryption keypair is still initializing.');
+    } catch (error) {
+      Alert.alert('Message not sent', error?.message || 'The recipient identity key is not ready. Ask them to open Daakuverse while connected, then try again.');
     }
   };
 
@@ -135,7 +135,7 @@ export default function ChatRoomScreen({ route, navigation }) {
 
       <View style={styles.options}>
         <View style={styles.optionsLeft}>
-          <Text style={{ color: Colors.danger, fontSize: 10, fontWeight: '800' }}>NOT END-TO-END ENCRYPTED</Text>
+          <Text style={{ color: Colors.warning, fontSize: 10, fontWeight: '800' }}>END-TO-END ENCRYPTED · NOT AUDITED</Text>
           <View style={[styles.transportChip, transport === 'webrtc' && styles.transportChipDirect]}>
             <Text style={[styles.transportText, transport === 'webrtc' && styles.transportTextDirect]}>
               {transport === 'webrtc' ? '⚡ DIRECT' : '● CONNECTED'}
