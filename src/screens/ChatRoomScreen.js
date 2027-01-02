@@ -308,6 +308,20 @@ const styles = StyleSheet.create({
   destructValue: { ...Typography.caption, color: Colors.accent, fontWeight: '800', fontSize: 11, minWidth: 24, textAlign: 'center' },
   list: { flex: 1, flexShrink: 1, minHeight: 0 },
   listContent: { paddingHorizontal: Spacing.sm, paddingBottom: Spacing.lg, paddingTop: Spacing.sm, flexGrow: 1 },
+  retentionNotice: {
+    marginHorizontal: Spacing.sm,
+    marginBottom: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.warning,
+    backgroundColor: Colors.warningBg,
+  },
+  retentionNoticeText: {
+    ...Typography.caption,
+    color: Colors.warning,
+    lineHeight: 17,
+  },
   messageWrapper: { marginBottom: Spacing.xs },
   empty: { ...Typography.bodySmall, color: Colors.textMuted, textAlign: 'center', paddingVertical: Spacing.xl },
   inputContainer: {
