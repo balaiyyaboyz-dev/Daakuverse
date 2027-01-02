@@ -225,10 +225,18 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   async init() {
     if (this.initialized) return;
-    await this.initLocalKeypair();
-    await this.loadPersistedState();
-    this.initialized = true;
-    this.connectRelays();
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      await this.initLocalKeypair();
+      await this.loadPersistedState();
+      this.initialized = true;
+      this.connectRelays();
+    })();
+    try {
+      await this.initPromise;
+    } finally {
+      this.initPromise = null;
+    }
   }
 
   async initLocalKeypair() {
