@@ -54,9 +54,6 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
             <Stack.Screen name="ChatList">
               {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
             </Stack.Screen>
-            <Stack.Screen name="OwnerApproval">
-              {(props) => <OwnerApprovalScreen {...props} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
-            </Stack.Screen>
             <Stack.Screen name="ChatRoom">
               {(props) => <ChatRoomScreen key={props.route?.params?.chat?.id || 'chat'} {...props} {...shared} />}
             </Stack.Screen>
