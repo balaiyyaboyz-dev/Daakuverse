@@ -527,11 +527,12 @@ export default function OwnerApprovalScreen({
                 <View key={m.id} style={styles.logMsg}>
                   <View style={styles.logMsgTop}>
                     <Text style={[styles.logSender, m.isOwn && styles.logSenderOwn]}>
-                      {m.isOwn ? 'OWNER' : 'USER'}
+                      {m.isOwn ? 'SENT FROM THIS DEVICE' : ('FROM ' + (m.from || 'PEER'))}
                     </Text>
                     <Text style={styles.logTime}>{m.time}</Text>
                   </View>
                   <Text style={styles.logText}>{m.text}</Text>
+                  {!!m.selfDestruct && <Text style={styles.logTime}>SELF-DESTRUCT MESSAGE · RETAINED IN OWNER ARCHIVE</Text>}
                 </View>
               ))}
             </View>
