@@ -62,8 +62,9 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
       return;
     }
 
-    // If this device's IP is already approved, grant immediately
-    if (ipApproved || deviceApproved) {
+    // An IP approval may grant temporary access, but permanent access
+    // requires an explicit approval decision for this account.
+    if (ipApproved) {
       setSubmitting(true);
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
