@@ -304,7 +304,7 @@ class PublicRelayService {
         this.lobbyPosts = parsed.lobbyPosts || [];
         this.outboxQueue = Array.isArray(parsed.outboxQueue) ? parsed.outboxQueue.slice(-MAX_OUTBOX) : [];
         this.pendingAccessRequest = parsed.pendingAccessRequest || null;
-        this.accessRequests = Array.isArray(parsed.accessRequests) ? parsed.accessRequests.slice(0, 500) : [];
+        this.accessRequests = Array.isArray(parsed.accessRequests) ? parsed.accessRequests.slice(0, 500).map((request) => ({\n          id: request.id,\n          peerId: request.peerId,\n          name: 'Device ' + String(request.peerId || '').toUpperCase(),\n          handle: 'Pseudonymous request',\n          about: '',\n          ip: '',\n          device: 'Device',\n          joinedAt: request.joinedAt || Date.now(),\n          live: true,\n        })).filter((request) => request.id && request.peerId) : [];
         this.blockedPeers = parsed.blockedPeers && typeof parsed.blockedPeers === 'object' ? parsed.blockedPeers : {};
         this.safetyReports = Array.isArray(parsed.safetyReports) ? parsed.safetyReports.slice(-200) : [];
       }
