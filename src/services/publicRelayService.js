@@ -27,7 +27,7 @@ import { verifyOwnerDecision, signOwnerDecision } from '../security/ownerApprova
 import * as Crypto from 'expo-crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
-import { RTCPeerConnection as NativeRTCPeerConnection, mediaDevices as nativeMediaDevices } from '@stream-io/react-native-webrtc';
+import { RTCPeerConnection as NativeRTCPeerConnection, mediaDevices as nativeMediaDevices, MediaStream as NativeMediaStream } from '@stream-io/react-native-webrtc';
 
 // ---------------------------------------------------------------------------
 // Redundant real public Nostr relays (NIP-01)
@@ -213,6 +213,10 @@ class PublicRelayService {
     this.localMediaStream = null; // active WebRTC MediaStream (if available)
     this.remoteMediaStreams = {}; // peerId -> remote WebRTC MediaStream
     this.pendingIceCandidates = {}; // peerId -> candidates received before remote SDP is ready
+    this.turnIceServers = [];
+    this.turnIceServersExpiresAt = 0;
+    this.turnRefreshTimer = null;
+    this.turnRefreshPromise = null;
     this.accessRequests = [];     // real remote access requests received over Nostr
     this.pendingAccessRequest = null; // durable local device-approval request
     this.blockedPeers = {}; // peerId -> { blockedAt, name }
@@ -908,41 +912,154 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   // WebRTC data channels via public STUN servers (with smart relay fallback)
   // ------------------------------------------------------------------
-  async loadTurnIceServers() {
-    const endpoint = typeof process !== 'undefined' && process.env
+  _getTurnCredentialsEndpoint() {
+    return typeof process !== 'undefined' && process.env
       ? process.env.EXPO_PUBLIC_TURN_CREDENTIALS_URL
       : null;
+  }
+
+  _scheduleTurnCredentialsRefresh() {
+    if (this.turnRefreshTimer) clearTimeout(this.turnRefreshTimer);
+    this.turnRefreshTimer = null;
+    if (!this.turnIceServers.length || !this.turnIceServersExpiresAt) return;
+
+    const remaining = this.turnIceServersExpiresAt - Date.now();
+    if (remaining <= 0) {
+      this.turnIceServers = [];
+      this.turnIceServersExpiresAt = 0;
+      return;
+    }
+
+    const refreshLead = Math.min(60000, Math.max(10000, Math.floor(remaining * 0.2)));
+    const delay = Math.max(10000, remaining - refreshLead);
+    this.turnRefreshTimer = setTimeout(async () => {
+      const refreshed = await this.loadTurnIceServers({ force: true });
+      if (!refreshed && this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now()) {
+        const retryDelay = Math.max(5000, Math.min(30000, this.turnIceServersExpiresAt - Date.now() - 5000));
+        this.turnRefreshTimer = setTimeout(() => {
+          this.loadTurnIceServers({ force: true });
+        }, retryDelay);
+      }
+    }, delay);
+  }
+
+  async loadTurnIceServers({ force = false } = {}) {
+    const endpoint = this._getTurnCredentialsEndpoint();
     if (!endpoint) {
+      if (this.turnRefreshTimer) clearTimeout(this.turnRefreshTimer);
+      this.turnRefreshTimer = null;
       this.turnIceServers = [];
+      this.turnIceServersExpiresAt = 0;
       return false;
     }
-    try {
-      const response = await fetch(endpoint, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) throw new Error('TURN credential endpoint returned HTTP ' + response.status);
-      const body = await response.json();
-      const supplied = Array.isArray(body) ? body : body.iceServers;
-      if (!Array.isArray(supplied)) throw new Error('TURN response must contain an iceServers array');
-      const valid = supplied.filter((server) => {
-        const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
-        return urls.some((url) => typeof url === 'string' && /^turns?:/i.test(url)) &&
-          typeof server.username === 'string' && server.username.length > 0 &&
-          typeof server.credential === 'string' && server.credential.length > 0;
-      });
-      this.turnIceServers = valid;
-      return valid.length > 0;
-    } catch (error) {
-      this.turnIceServers = [];
-      this.notifyListeners({ type: 'turn_configuration', configured: false, error: String(error?.message || error) });
-      return false;
+
+    if (!force && this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now() + 60000) {
+      return true;
     }
+    if (this.turnRefreshPromise) return this.turnRefreshPromise;
+
+    this.turnRefreshPromise = (async () => {
+      let timeoutId = null;
+      let controller = null;
+      try {
+        if (typeof AbortController !== 'undefined') {
+          controller = new AbortController();
+          timeoutId = setTimeout(() => controller.abort(), 10000);
+        }
+        const response = await fetch(endpoint, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!response.ok) throw new Error('TURN credential endpoint returned HTTP ' + response.status);
+
+        const body = await response.json();
+        const supplied = Array.isArray(body) ? body : body?.iceServers;
+        if (!Array.isArray(supplied)) throw new Error('TURN response must contain an iceServers array');
+
+        const valid = supplied.reduce((servers, server) => {
+          const rawUrls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+          const turnUrls = rawUrls.filter((url) =>
+            typeof url === 'string' && /^turns?:/i.test(url.trim())
+          );
+          if (turnUrls.length && typeof server.username === 'string' && server.username.length > 0 &&
+              typeof server.credential === 'string' && server.credential.length > 0) {
+            servers.push({
+              urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+              username: server.username,
+              credential: server.credential,
+            });
+          }
+          return servers;
+        }, []);
+        if (valid.length === 0) throw new Error('TURN response did not contain usable TURN URLs and credentials');
+
+        const now = Date.now();
+        const explicitExpiry = typeof body?.expiresAt === 'number'
+          ? (body.expiresAt < 1000000000000 ? body.expiresAt * 1000 : body.expiresAt)
+          : (typeof body?.expiresAt === 'string' ? Date.parse(body.expiresAt) : NaN);
+        const suppliedTtl = Number(body?.ttlSeconds ?? body?.ttl ?? 3600);
+        const ttlSeconds = Number.isFinite(suppliedTtl) && suppliedTtl > 0
+          ? Math.min(86400, suppliedTtl)
+          : 3600;
+        const expiresAt = Number.isFinite(explicitExpiry) && explicitExpiry > now + 15000
+          ? explicitExpiry
+          : now + ttlSeconds * 1000;
+        if (expiresAt <= now + 15000) throw new Error('TURN credentials expire too soon');
+
+        this.turnIceServers = valid;
+        this.turnIceServersExpiresAt = expiresAt;
+        this._scheduleTurnCredentialsRefresh();
+        this.notifyListeners({
+          type: 'turn_configuration',
+          configured: true,
+          expiresAt,
+          serverCount: valid.length,
+        });
+        return true;
+      } catch (error) {
+        // Keep still-valid credentials during a temporary endpoint outage.
+        if (this.turnIceServersExpiresAt <= Date.now()) {
+          this.turnIceServers = [];
+          this.turnIceServersExpiresAt = 0;
+        }
+        this.notifyListeners({
+          type: 'turn_configuration',
+          configured: this.turnIceServers.length > 0,
+          error: String(error?.message || error),
+        });
+        if (this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now()) {
+          if (this.turnRefreshTimer) clearTimeout(this.turnRefreshTimer);
+          const retryDelay = Math.max(5000, Math.min(30000, this.turnIceServersExpiresAt - Date.now() - 5000));
+          this.turnRefreshTimer = setTimeout(() => {
+            this.loadTurnIceServers({ force: true });
+          }, retryDelay);
+        }
+        return this.turnIceServers.length > 0;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        this.turnRefreshPromise = null;
+      }
+    })();
+
+    return this.turnRefreshPromise;
+  }
+
+  async ensureTurnIceServersFresh() {
+    if (!this._getTurnCredentialsEndpoint()) return false;
+    if (this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now() + 60000) return true;
+    return this.loadTurnIceServers({ force: true });
+  }
+
+  async startCallWithFreshIce(peerId, mode = 'voice') {
+    await this.ensureTurnIceServersFresh();
+    return this.startCall(peerId, mode);
   }
 
   getIceServers() {
     const stun = STUN_SERVERS.map((s) => ({ urls: 'stun:' + s.host + ':' + s.port }));
-    return [...stun, ...this.turnIceServers];
+    const turn = this.turnIceServersExpiresAt > Date.now() ? this.turnIceServers : [];
+    return [...stun, ...turn];
   }
 
   getPeerTransport(peerId) {
@@ -1033,7 +1150,17 @@ class PublicRelayService {
 
   _wirePeerConnection(peerId, pc, isInitiator) {
     pc.ontrack = (event) => {
-      const stream = event?.streams?.[0];
+      let stream = event?.streams?.[0] || null;
+      if (!stream && event?.track) {
+        // Some native WebRTC builds emit a track without associating a stream.
+        // Build one explicitly so remote video can render and audio tracks are
+        // still attached to the native WebRTC playback pipeline.
+        stream = this.remoteMediaStreams[peerId] || new NativeMediaStream();
+        const existingTracks = typeof stream.getTracks === 'function' ? stream.getTracks() : [];
+        if (!existingTracks.some((track) => track.id === event.track.id)) {
+          stream.addTrack(event.track);
+        }
+      }
       if (stream) {
         this.remoteMediaStreams[peerId] = stream;
         this.notifyListeners({ type: 'remote_stream', peerId, stream });
@@ -1111,6 +1238,7 @@ class PublicRelayService {
         // Reuse an existing data-channel connection. Replacing it for a later
         // media renegotiation drops the channel and can strand the call.
         if (!entry?.pc || entry.pc.connectionState === 'closed') {
+          await this.ensureTurnIceServersFresh();
           const pc = new PeerConn({ iceServers: this.getIceServers() });
           entry = { pc, dc: null, state: 'connecting', answering: false, makingOffer: false };
           this.peerConnections[remoteId] = entry;
