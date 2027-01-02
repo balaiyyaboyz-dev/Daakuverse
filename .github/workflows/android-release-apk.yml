@@ -1,0 +1,59 @@
+name: Build and publish Daakuverse APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daakuverse-android-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build signed Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Expo and EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Link or create the EAS project
+        run: eas init --force --non-interactive
+
+      - name: Build APK with EAS
+        run: eas build --platform android --profile preview --non-interactive --wait --message "GitHub Actions release ${{ github.run_number }}"
+
+      - name: Download the finished APK
+        run: |
+          eas build:download --platform android --non-interactive
+          APK_PATH="$(find . -maxdepth 3 -type f -name '*.apk' -print -quit)"
+          if [ -z "$APK_PATH" ]; then
+            echo "EAS finished but no APK file was downloaded."
+            exit 1
+          fi
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
+          echo "Downloaded: $APK_PATH"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: daakuverse-v0-beta-build-${{ github.run_number }}
+          name: Daakuverse v.0 beta — Build ${{ github.run_number }}
+          prerelease: true
+          generate_release_notes: true
+          files: ${{ env.APK_PATH }}
