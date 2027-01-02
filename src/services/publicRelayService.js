@@ -1060,6 +1060,7 @@ class PublicRelayService {
       encrypted: true,
       isOwn: true,
       from: this.getPeerId(),
+      to: targetPeerId,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: this.isOffline() && transport === 'relay' ? 'queued' : 'encrypted',
       transport,
