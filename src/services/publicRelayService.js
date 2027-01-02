@@ -241,6 +241,7 @@ class PublicRelayService {
     this.initPromise = (async () => {
       await this.initLocalKeypair();
       await this.loadPersistedState();
+      await this.loadTurnIceServers();
       this.initialized = true;
       this.connectRelays();
     })();
@@ -907,8 +908,41 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   // WebRTC data channels via public STUN servers (with smart relay fallback)
   // ------------------------------------------------------------------
+  async loadTurnIceServers() {
+    const endpoint = typeof process !== 'undefined' && process.env
+      ? process.env.EXPO_PUBLIC_TURN_CREDENTIALS_URL
+      : null;
+    if (!endpoint) {
+      this.turnIceServers = [];
+      return false;
+    }
+    try {
+      const response = await fetch(endpoint, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('TURN credential endpoint returned HTTP ' + response.status);
+      const body = await response.json();
+      const supplied = Array.isArray(body) ? body : body.iceServers;
+      if (!Array.isArray(supplied)) throw new Error('TURN response must contain an iceServers array');
+      const valid = supplied.filter((server) => {
+        const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+        return urls.some((url) => typeof url === 'string' && /^turns?:/i.test(url)) &&
+          typeof server.username === 'string' && server.username.length > 0 &&
+          typeof server.credential === 'string' && server.credential.length > 0;
+      });
+      this.turnIceServers = valid;
+      return valid.length > 0;
+    } catch (error) {
+      this.turnIceServers = [];
+      this.notifyListeners({ type: 'turn_configuration', configured: false, error: String(error?.message || error) });
+      return false;
+    }
+  }
+
   getIceServers() {
-    return STUN_SERVERS.map((s) => ({ urls: 'stun:' + s.host + ':' + s.port }));
+    const stun = STUN_SERVERS.map((s) => ({ urls: 'stun:' + s.host + ':' + s.port }));
+    return [...stun, ...this.turnIceServers];
   }
 
   getPeerTransport(peerId) {
