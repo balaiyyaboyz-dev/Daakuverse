@@ -79,7 +79,7 @@ export default function AccessRequestScreen({
     return () => { mounted = false; unsubscribe(); };
   }, [onDeviceApproved]);
 
-  const submitDeviceRequest = () => {
+  const submitDeviceRequest = async () => {
     const fullName = name.trim();
     const details = about.trim();
     if (verifyOwnerCode(fullName)) {
@@ -92,22 +92,27 @@ export default function AccessRequestScreen({
       return;
     }
     setSubmitting(true);
-    setAwaitingApproval(true);
-    const result = relayService.sendAccessRequest({
-      name: fullName,
-      about: details,
-      handle: '',
-      ip: ip || 'unknown',
-      device: Platform.OS,
-    });
-    const savedRequest = relayService.getPendingAccessRequest();
-    pendingRef.current = savedRequest;
-    setSubmitting(false);
-    setPendingStatus('pending');
-    setAwaitingApproval(true);
-    setDeliveryNote(result?.sent
-      ? 'Your device details have been sent for Owner review.'
-      : 'Your request is queued until a connection is available.');
+    try {
+      const result = await relayService.sendAccessRequest({
+        name: fullName,
+        about: details,
+        handle: '',
+        ip: ip || 'unknown',
+        device: Platform.OS,
+      });
+      const savedRequest = relayService.getPendingAccessRequest();
+      pendingRef.current = savedRequest;
+      setPendingStatus('pending');
+      setAwaitingApproval(true);
+      setDeliveryNote(result?.sent
+        ? 'Your device details have been sent for Owner review.'
+        : 'Your request is safely saved and queued until a connection is available.');
+    } catch {
+      setDeliveryNote('The request could not be saved. Check available device storage and try again.');
+      setAwaitingApproval(!!relayService.getPendingAccessRequest());
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const createUserAccount = () => {
