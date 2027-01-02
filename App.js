@@ -280,7 +280,7 @@ export default function App() {
       return;
     }
     try {
-      await approveDevice(fullName, about);
+      // Owner Code grants a temporary Owner session only; it must not approve this device.
       const base = String(fullName || 'owner').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
       await createAccount(fullName, about, requestedHandle || base || 'owner', true);
     } catch {
@@ -349,14 +349,10 @@ export default function App() {
   };
 
   const onKillerSwitch = async () => {
-    if (!user) return;
-    const reverted = { ...user, isOwner: false };
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(reverted));
-    } catch {
-      // ignore
-    }
-    setUser(reverted);
+    // Leaving Owner Mode ends this temporary session. Device approval is not
+    // granted by Owner Code, so the installation returns to device approval.
+    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+    setUser(null);
   };
 
   return (
