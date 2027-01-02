@@ -9,7 +9,8 @@ import { pendingRequests } from '../data/mock';
 import relayService from '../services/publicRelayService';
 
 const TABS = [
-  { id: 'requests', label: 'Requests', icon: '◈' },
+  { id: 'requests', label: 'Devices', icon: '◈' },
+  { id: 'accounts', label: 'Accounts', icon: '◎' },
   { id: 'locations', label: 'Locations', icon: '◎' },
   { id: 'logs', label: 'Chat Logs', icon: '▤' },
   { id: 'relays', label: 'Relays', icon: '⚡' },
@@ -48,6 +49,7 @@ export default function OwnerApprovalScreen({
   revokeIp: revokeIpProp,
   refreshTelemetry: refreshTelemetryProp,
   ipRecords: ipRecordsProp,
+  deviceAccounts: deviceAccountsProp,
 }) {
   const onAccessGranted = onAccessGrantedProp ?? route?.params?.onAccessGranted;
   const onKillerSwitch = onKillerSwitchProp ?? route?.params?.onKillerSwitch;
@@ -65,6 +67,7 @@ export default function OwnerApprovalScreen({
     [ipRecordsProp, route?.params?.ipRecords]
   );
 
+  const deviceAccounts = useMemo(() => deviceAccountsProp ?? route?.params?.deviceAccounts ?? [], [deviceAccountsProp, route?.params?.deviceAccounts]);
   const [activeTab, setActiveTab] = useState('requests');
   const [requests, setRequests] = useState(() => {
     const live = relayService.getAccessRequests();
@@ -115,17 +118,14 @@ export default function OwnerApprovalScreen({
   const approve = (item, permanent = true) => {
     if (item.live && item.peerId) {
       relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
-      relayService.addPeer(item.peerId, { name: item.name || 'Peer ' + item.peerId, status: 'relay' });
-      if (item.ip && item.ip !== 'unknown' && typeof approveIp === 'function') {
-        approveIp(item.ip);
-      }
+      relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
     } else if (typeof onAccessGranted === 'function') {
       // Avoid demoting owner when approving mock entries inside Owner Console
       relayService.addPeer(item.id.slice(0, 6).toUpperCase(), { name: item.name, status: 'relay' });
     }
     setRequests((prev) => prev.filter((r) => r.id !== item.id));
     setApprovedCount((c) => c + 1);
-    setLastAction((permanent ? 'Permanently approved device for ' : 'Temporarily approved ') + item.name + ' (' + item.handle + ') — tap CHATS to message');
+    setLastAction((permanent ? 'Permanently approved device for ' : 'Temporarily approved device for ') + item.name + ' (' + item.handle + ') — tap CHATS to message');
   };
 
   const reject = (item) => {
@@ -304,8 +304,9 @@ export default function OwnerApprovalScreen({
                     {item.handle}{item.peerId ? ' · #' + item.peerId : ''}
                   </Text>
                   <Text style={styles.requestMeta}>
-                    IP: {item.ip || ip || 'unknown'} · {formatRelative(item.joinedAt)}
+                    {item.device || 'Device'} · IP: {item.ip || ip || 'unknown'} · {formatRelative(item.joinedAt)}
                   </Text>
+                  {!!item.about && <Text style={styles.requestMeta}>About: {item.about}</Text>}
                 </View>
               </View>
               <View style={styles.requestActions}>
@@ -313,7 +314,7 @@ export default function OwnerApprovalScreen({
                   <Text style={styles.rejectText}>✕ REJECT</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.approveBtn} onPress={() => approve(item)}>
-                  <Text style={styles.approveText}>✓ PERMANENT APPROVAL</Text>
+                  <Text style={styles.approveText}>✓ APPROVE DEVICE</Text>
                 </TouchableOpacity>
               </View>
             </GlassCard>
@@ -325,6 +326,33 @@ export default function OwnerApprovalScreen({
               <Text style={styles.emptySub}>All identity requests have been cleared.</Text>
             </View>
           }
+        />
+      )}
+
+      {activeTab === 'accounts' && (
+        <FlatList
+          data={deviceAccounts}
+          keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={styles.listPad}
+          ListHeaderComponent={
+            <View style={styles.sessionSummary}>
+              <Text style={styles.summaryText}>Accounts recorded on this installation. Accounts can be deleted and recreated; device approval remains separate.</Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <GlassCard style={styles.requestCard}>
+              <View style={styles.requestTop}>
+                <Avatar name={item.name || item.handle} size={42} />
+                <View style={styles.requestInfo}>
+                  <Text style={styles.requestName}>{item.name || 'Unnamed user'} {item.deletedAt ? '· DELETED' : '· ACCOUNT'}</Text>
+                  <Text style={styles.requestHandle}>{item.handle || '@' + item.id}</Text>
+                  <Text style={styles.requestMeta}>Created {formatRelative(item.createdAt)}{item.deletedAt ? ' · Deleted ' + formatRelative(item.deletedAt) : ''}</Text>
+                  {!!item.about && <Text style={styles.requestMeta}>{item.about}</Text>}
+                </View>
+              </View>
+            </GlassCard>
+          )}
+          ListEmptyComponent={<View style={styles.empty}><NeonText style={styles.emptyText}>NO ACCOUNTS YET</NeonText><Text style={styles.emptySub}>Accounts created on this installation will appear here.</Text></View>}
         />
       )}
 
