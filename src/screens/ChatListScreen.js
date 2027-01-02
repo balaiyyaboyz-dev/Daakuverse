@@ -5,8 +5,8 @@ import { NeonText, Avatar, UnreadBadge, SearchBar, StoryRing, TabBar } from '../
 import { chats } from '../data/mock';
 import relayService from '../services/publicRelayService';
 import { notifyIncomingCall } from '../services/callNotificationService';
+import { verifyOwnerCode } from '../security/ownerCode';
 
-const OWNER_PASSWORD = 'zero_day';
 const TABS = [
   { id: 'chats', label: 'Chats', icon: '💬' },
   { id: 'hubs', label: 'Hubs', icon: '◎' },
@@ -14,7 +14,7 @@ const TABS = [
   { id: 'settings', label: 'Settings', icon: '⚙' },
 ];
 
-export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp, ip: ipProp, expiresAt: expiresAtProp, onLogout: onLogoutProp }) {
+export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp, ip: ipProp, expiresAt: expiresAtProp, onLogout: onLogoutProp, onBootstrapOwner }) {
   const isOwner = isOwnerProp ?? route?.params?.isOwner;
   const ip = ipProp ?? route?.params?.ip;
   const expiresAt = expiresAtProp ?? route?.params?.expiresAt;
@@ -103,9 +103,10 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
   };
 
   const handleSearchChange = (text) => {
-    if (text === OWNER_PASSWORD) {
+    if (verifyOwnerCode(text)) {
       setSearch('');
-      navigation.navigate('OwnerApproval');
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner('owner', text.trim());
+      else Alert.alert('Owner setup unavailable', 'Owner setup is not available right now.');
     } else {
       setSearch(text);
     }
