@@ -89,6 +89,9 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         safeExit();
         return;
       }
+      // Refresh expiring TURN credentials before allocating the microphone
+      // and opening the native in-call audio session.
+      await relayService.ensureTurnIceServersFresh();
       const stream = await relayService.getLocalMediaStream({
         audio: true,
         video: isVideo,
