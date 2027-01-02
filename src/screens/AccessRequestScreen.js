@@ -39,7 +39,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
         if (event.approved) {
           if (typeof onApproved === 'function') onApproved(n, h, true, !!event.permanent);
         } else {
-          Alert.alert('Access Denied', 'The System Owner rejected your access request.');
+          Alert.alert('Access Denied', 'An Owner rejected your access request.');
         }
       }
     });
@@ -174,7 +174,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
         )}
 
         <Text style={styles.footer}>
-          Pending approval from System Owner. Unapproved access is temporary (24 hours). Owner-approved devices remain approved even when usernames are deleted.
+          Pending approval from an Owner. Owner approval can grant permanent access to your account. Without permanent approval, access expires after 24 hours.
         </Text>
         </View>
       </ScrollView>
