@@ -14,7 +14,7 @@ const Stack = createStackNavigator();
 // Screens receive live App state/callbacks as direct props via render
 // functions (not initialParams, whose later changes React Navigation
 // explicitly ignores), so ip/ipApproved/user never go stale.
-export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, canBootstrapOwner, bootstrapOwner, grantAccess, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
+export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, grantAccess, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
   const shared = { userId: user?.id, isOwner: user?.isOwner, ip, ipApproved, onBlock, onReport, onDeleteAccount };
   return (
     <NavigationContainer>
@@ -22,7 +22,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
         {user && !user.deleted ? (user.isOwner ? (
           <>
             <Stack.Screen name="OwnerApproval">
-              {(props) => <OwnerApprovalScreen {...props} onAccessGranted={grantAccess} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
+              {(props) => <OwnerApprovalScreen {...props} onAccessGranted={grantAccess} deviceAccounts={deviceAccounts} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
             </Stack.Screen>
             <Stack.Screen name="ChatList">
               {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
@@ -59,7 +59,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
           </>
         )) : (
           <Stack.Screen name="AccessRequest">
-            {(props) => <AccessRequestScreen {...props} onApproved={(name, handle, ownerApproved, permanentApproved) => grantAccess(handle ? String(handle).replace(/[^a-zA-Z0-9_]/g, '').replace(/^@/, '') || undefined : undefined, false, !!ownerApproved, !!permanentApproved)} ip={ip} ipApproved={ipApproved} deviceApproved={deviceApproved} onBootstrapOwner={bootstrapOwner} />}
+            {(props) => <AccessRequestScreen {...props} ip={ip} deviceApproved={deviceApproved} deviceProfile={deviceProfile} onDeviceApproved={onDeviceApproved} onCreateAccount={onCreateAccount} onBootstrapOwner={bootstrapOwner} />}
           </Stack.Screen>
         )}
       </Stack.Navigator>
