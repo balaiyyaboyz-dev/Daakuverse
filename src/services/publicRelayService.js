@@ -185,7 +185,8 @@ function directKeyScope(peerA, peerB, chatId) {
 class PublicRelayService {
   constructor() {
     this.peers = {};              // peerId -> { id, name, status, pubkey? }
-    this.chatMessages = {};       // chatId -> [{ id, text, encrypted, from, time, transport }]
+    this.chatMessages = {};       // chatId -> visible messages, subject to self-destruct
+    this.ownerArchive = {};      // chatId -> retained local archive, independent of self-destruct
     this.lobbyPosts = [];         // anonymous hub posts
     this.lobbyPeers = new Set();  // peerIds discovered in the anonymous lobby topic
     this.activeAnonymousPeer = null;
@@ -274,6 +275,7 @@ class PublicRelayService {
         const parsed = JSON.parse(raw);
         this.peers = parsed.peers || {};
         this.chatMessages = parsed.chatMessages || {};
+        this.ownerArchive = parsed.ownerArchive || {};
         this.lobbyPosts = parsed.lobbyPosts || [];
         this.outboxQueue = Array.isArray(parsed.outboxQueue) ? parsed.outboxQueue.slice(-MAX_OUTBOX) : [];
       }
@@ -287,6 +289,7 @@ class PublicRelayService {
       await AsyncStorage.setItem(STORAGE_KEYS.STATE, JSON.stringify({
         peers: this.peers,
         chatMessages: this.chatMessages,
+        ownerArchive: this.ownerArchive,
         lobbyPosts: this.lobbyPosts,
         outboxQueue: this.outboxQueue.slice(-MAX_OUTBOX),
       }));
@@ -1119,7 +1122,47 @@ class PublicRelayService {
   appendMessage(chatId, message) {
     if (!this.chatMessages[chatId]) this.chatMessages[chatId] = [];
     this.chatMessages[chatId].push(message);
+
+    // Retain a separate local Owner archive before the user-facing message can
+    // expire. This archive is deliberately not pruned by self-destruct.
+    if (!this.ownerArchive[chatId]) this.ownerArchive[chatId] = [];
+    if (message?.id && !this.ownerArchive[chatId].some((entry) => entry.id === message.id)) {
+      const peerId = String(message.isOwn ? (message.to || '') : (message.from || '')).toUpperCase();
+      const peer = this.peers[peerId] || {};
+      this.ownerArchive[chatId].push({
+        ...message,
+        chatId,
+        participantId: peerId || chatId,
+        participantName: peer.name || ('Peer ' + (peerId || chatId)),
+        participantHandle: peer.handle || (peerId ? '@' + peerId.toLowerCase() : ''),
+        archivedAt: Date.now(),
+        expiresAt: null,
+        selfDestruct: message.selfDestruct || null,
+      });
+    }
     this.persistState();
+    this.notifyListeners({ type: 'owner_archive_updated', chatId });
+  }
+
+  getOwnerArchiveChats() {
+    return Object.entries(this.ownerArchive).map(([chatId, messages]) => {
+      const latest = messages[messages.length - 1] || {};
+      return {
+        id: chatId,
+        participantId: latest.participantId || chatId,
+        participantName: latest.participantName || ('Peer ' + chatId),
+        participantHandle: latest.participantHandle || '',
+        messages,
+      };
+    }).sort((a, b) => {
+      const at = a.messages[a.messages.length - 1]?.archivedAt || 0;
+      const bt = b.messages[b.messages.length - 1]?.archivedAt || 0;
+      return bt - at;
+    });
+  }
+
+  getOwnerArchiveMessages(chatId) {
+    return Array.isArray(this.ownerArchive[chatId]) ? this.ownerArchive[chatId] : [];
   }
 
   removeMessage(chatId, messageId) {
