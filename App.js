@@ -12,7 +12,6 @@ import { verifyOwnerCode } from './src/security/ownerCode';
 const STORAGE_KEY = '@vault_user';
 const IP_STORAGE_KEY = '@vault_ips';
 const IP_RECORDS_KEY = '@vault_ip_records';
-const OWNER_BOOTSTRAP_KEY = '@vault_owner_initialized';
 const DEVICE_APPROVED_KEY = '@vault_device_approved';
 const ACCOUNT_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -23,7 +22,6 @@ export default function App() {
   const [approvedIps, setApprovedIps] = useState([]);
   const [ipRecords, setIpRecords] = useState([]);
   const [deviceApproved, setDeviceApproved] = useState(false);
-  const [canBootstrapOwner, setCanBootstrapOwner] = useState(false);
 
   const getIpRecords = useCallback(async () => {
     try {
@@ -152,16 +150,10 @@ export default function App() {
     };
     const loadAccessState = async () => {
       try {
-        const [ownerClaimed, approved] = await Promise.all([
-          AsyncStorage.getItem(OWNER_BOOTSTRAP_KEY),
-          AsyncStorage.getItem(DEVICE_APPROVED_KEY),
-        ]);
-        if (mounted) {
-          setCanBootstrapOwner(ownerClaimed !== 'true');
-          setDeviceApproved(approved === 'true');
-        }
+        const approved = await AsyncStorage.getItem(DEVICE_APPROVED_KEY);
+        if (mounted) setDeviceApproved(approved === 'true');
       } catch {
-        if (mounted) setCanBootstrapOwner(false);
+        if (mounted) setDeviceApproved(false);
       }
     };
     loadUser();
@@ -211,16 +203,9 @@ export default function App() {
   }, []);
 
   const grantAccess = async (userId, isOwner, ownerApproved = false, permanentApproved = false) => {
-    const isPermanent = !!(isOwner || permanentApproved || deviceApproved);
-    if (isOwner || ipApproved || ownerApproved || deviceApproved) {
-      if (isOwner) {
-        await AsyncStorage.setItem(OWNER_BOOTSTRAP_KEY, 'true');
-        setCanBootstrapOwner(false);
-      }
-      if (permanentApproved || isOwner) {
-        await AsyncStorage.setItem(DEVICE_APPROVED_KEY, 'true');
-        setDeviceApproved(true);
-      }
+    // Permanent approval belongs to this account, not every account created on the device.
+    const isPermanent = !!(isOwner || permanentApproved);
+    if (isOwner || ipApproved || ownerApproved) {
       const now = Date.now();
       const newUser = {
         id: userId || 'user_' + now,
@@ -247,10 +232,6 @@ export default function App() {
   const bootstrapOwner = async (userId, code) => {
     if (!verifyOwnerCode(code)) {
       Alert.alert('Invalid ownership code', 'The private ownership code is incorrect. Owner Mode was not activated.');
-      return;
-    }
-    if (!canBootstrapOwner) {
-      Alert.alert('Owner already initialized', 'This installation has already claimed its first Owner.');
       return;
     }
     await grantAccess(userId, true, false, true);
@@ -341,7 +322,6 @@ export default function App() {
         approvedIps={approvedIps}
         ipRecords={ipRecords}
         deviceApproved={deviceApproved}
-        canBootstrapOwner={canBootstrapOwner}
         bootstrapOwner={bootstrapOwner}
         grantAccess={grantAccess}
         approveIp={approveIp}
