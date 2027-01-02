@@ -341,11 +341,15 @@ export default function App() {
   };
 
   const onBlock = (contactId) => {
-    Alert.alert('Contact blocked');
+    const blocked = PublicRelayService.blockPeer(contactId);
+    Alert.alert(blocked ? 'Contact blocked' : 'Unable to block', blocked ? 'Messages from this peer will be ignored on this device.' : 'A valid peer ID is required.');
   };
 
   const onReport = (text) => {
-    Alert.alert('Report submitted', 'The owner has been notified.');
+    const report = PublicRelayService.submitSafetyReport(text);
+    Alert.alert(report ? 'Report saved' : 'Unable to save report', report
+      ? 'The report is saved on this device. It has not been sent to an Owner because no authenticated Owner reporting destination is configured.'
+      : 'Enter details before submitting the report.');
   };
 
   const onDeleteAccount = async () => {
