@@ -20,7 +20,9 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { schnorr } from '@noble/curves/secp256k1.js';
+import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js';
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { verifyOwnerDecision, signOwnerDecision } from '../security/ownerApprovalAuth';
 import * as Crypto from 'expo-crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
@@ -40,6 +42,7 @@ export const PUBLIC_RELAYS = [
 export const NOSTR_EPHEMERAL_KIND = 20078;
 export const ANON_LOBBY_TOPIC = 'daakuverse-lobby-v1';
 export const OWNER_CHANNEL_TOPIC = 'daakuverse-owner-v1';
+export const IDENTITY_TOPIC = 'daakuverse-identity-v1';
 
 // ---------------------------------------------------------------------------
 // Free public STUN servers for direct WebRTC peer-to-peer data channels
@@ -63,7 +66,7 @@ const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 const ACK_TIMEOUT_MS = 3500;
 const MAX_SEEN_IDS = 500;
 const MAX_OUTBOX = 50;
-const KEY_NAMESPACE = 'daakuverse-e2e-v1';
+const KEY_NAMESPACE = 'DAAKUVERSE_XCHACHA20POLY1305_V1';
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 const utf8Decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
@@ -144,28 +147,34 @@ function isValidHexKey(hex) {
   return typeof hex === 'string' && /^[0-9a-fA-F]{64}$/.test(hex);
 }
 
-// Derive deterministic cross-device shared key for a peer pair or topic
-function deriveSharedKey(scope) {
-  return sha256(encodeUtf8(KEY_NAMESPACE + ':' + String(scope || 'global')));
+function concatBytes(...parts) {
+  const size = parts.reduce((n, part) => n + part.length, 0);
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) { out.set(part, offset); offset += part.length; }
+  return out;
 }
 
-// Compact Base64 XOR cipher (25% smaller than hex; cross-device with shared key)
-function encryptCompact(text, keyBytes) {
-  const plain = encodeUtf8(String(text || ''));
-  const cipher = new Uint8Array(plain.length);
-  for (let i = 0; i < plain.length; i++) {
-    cipher[i] = plain[i] ^ keyBytes[i % keyBytes.length];
-  }
-  return bytesToBase64(cipher);
+function deriveE2EKey(privateKeyHex, remotePublicKeyHex) {
+  if (!isValidHexKey(privateKeyHex) || !isValidHexKey(remotePublicKeyHex)) throw new Error('A verified peer public key is required');
+  const remoteCompressed = concatBytes(new Uint8Array([2]), hexToBytes(remotePublicKeyHex));
+  const sharedSecret = secp256k1.getSharedSecret(hexToBytes(privateKeyHex), remoteCompressed, true);
+  const ownPublic = schnorr.getPublicKey(hexToBytes(privateKeyHex));
+  const ordered = [bytesToHex(ownPublic), remotePublicKeyHex.toLowerCase()].sort();
+  return sha256(concatBytes(encodeUtf8(KEY_NAMESPACE), sharedSecret, hexToBytes(ordered[0]), hexToBytes(ordered[1])));
 }
 
-function decryptCompact(b64, keyBytes) {
-  const cipher = base64ToBytes(b64);
-  const plain = new Uint8Array(cipher.length);
-  for (let i = 0; i < cipher.length; i++) {
-    plain[i] = cipher[i] ^ keyBytes[i % keyBytes.length];
-  }
-  return decodeUtf8(plain);
+function encryptCompact(text, keyBytes, aad) {
+  const nonce = Crypto.getRandomBytes(24);
+  const ciphertext = xchacha20poly1305(keyBytes, nonce, encodeUtf8(aad)).encrypt(encodeUtf8(String(text || '')));
+  return 'x1.' + bytesToBase64(concatBytes(nonce, ciphertext));
+}
+
+function decryptCompact(envelope, keyBytes, aad) {
+  if (typeof envelope !== 'string' || !envelope.startsWith('x1.')) throw new Error('Unsupported or unauthenticated message format');
+  const packed = base64ToBytes(envelope.slice(3));
+  if (packed.length < 40) throw new Error('Encrypted message is truncated');
+  return decodeUtf8(xchacha20poly1305(keyBytes, packed.slice(0, 24), encodeUtf8(aad)).decrypt(packed.slice(24)));
 }
 
 function directKeyScope(peerA, peerB, chatId) {
@@ -192,6 +201,7 @@ class PublicRelayService {
     this.activeCalls = {};        // callId -> { id, peerId, mode, state, transport, incoming }
     this.listeners = new Set();   // message & event listeners
     this.localKeyPair = null;     // { privateKey (hex), publicKey (hex) }
+    this.peerPublicKeys = {}; // verified peerId -> BIP-340 public key
     this.peerId = null;           // 6-char Peer ID
     this.initialized = false;
     this._reconnectTimers = {};   // url -> timeout id
@@ -283,6 +293,7 @@ class PublicRelayService {
       if (raw) {
         const parsed = JSON.parse(raw);
         this.peers = parsed.peers || {};
+        this.peerPublicKeys = parsed.peerPublicKeys && typeof parsed.peerPublicKeys === 'object' ? parsed.peerPublicKeys : {};
         this.chatMessages = parsed.chatMessages || {};
         this.ownerArchive = parsed.ownerArchive || {};
         this.lobbyPosts = parsed.lobbyPosts || [];
@@ -300,6 +311,7 @@ class PublicRelayService {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.STATE, JSON.stringify({
         peers: this.peers,
+        peerPublicKeys: this.peerPublicKeys,
         chatMessages: this.chatMessages,
         ownerArchive: this.ownerArchive,
         lobbyPosts: this.lobbyPosts,
@@ -427,10 +439,9 @@ class PublicRelayService {
       const dmReq = JSON.stringify(['REQ', 'dv_dm', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [this._directTag(pid)] }]);
       const lobbyReq = JSON.stringify(['REQ', 'dv_lb', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [ANON_LOBBY_TOPIC] }]);
       const ownerReq = JSON.stringify(['REQ', 'dv_ow', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [OWNER_CHANNEL_TOPIC] }]);
-      ws.send(dmReq);
-      ws.send(lobbyReq);
-      ws.send(ownerReq);
-      this.stats.bytesSent += dmReq.length + lobbyReq.length + ownerReq.length;
+      const identityReq = JSON.stringify(['REQ', 'dv_id', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [IDENTITY_TOPIC] }]);
+      ws.send(dmReq); ws.send(lobbyReq); ws.send(ownerReq); ws.send(identityReq);
+      this.stats.bytesSent += dmReq.length + lobbyReq.length + ownerReq.length + identityReq.length;
     } catch {
       // handled by onerror/onclose
     }
@@ -475,6 +486,7 @@ class PublicRelayService {
           { url: relay.url, label: relay.label, ws },
         ];
         this._subscribeRelay(ws);
+        this.broadcastToRelays({ t: 'id', f: this.getPeerId(), ts: Date.now() }, { topic: IDENTITY_TOPIC, fanout: true });
         this._emitRelayHealth();
         this.flushOutbox();
       };
@@ -593,8 +605,12 @@ class PublicRelayService {
     // The sender's short Peer ID must be derived from the signing public key.
     const verifiedPeerId = peerIdFromPublicKey(ev.pubkey);
     if (String(msg.f || '').toUpperCase() !== verifiedPeerId) return;
-    // Ignore our own echoed events
     if (msg.f && msg.f === this.peerId) return;
+    const existingKey = this.peerPublicKeys[verifiedPeerId];
+    if (existingKey && existingKey !== ev.pubkey) return;
+    this.peerPublicKeys[verifiedPeerId] = ev.pubkey;
+    if (!this.peers[verifiedPeerId]) this.addPeer(verifiedPeerId, { name: 'Peer ' + verifiedPeerId, publicKey: ev.pubkey });
+    else this.peers[verifiedPeerId].publicKey = ev.pubkey;
 
     const type = msg.t;
     if (type === 'm') {
@@ -627,6 +643,7 @@ class PublicRelayService {
           goals: Array.isArray(msg.g) ? msg.g : [],
           communication: msg.c || null,
           updatedAt: msg.ts || Date.now(),
+          publicKey: ev.pubkey,
         }});
       }
     } else if (type === 'lp') {
@@ -667,15 +684,9 @@ class PublicRelayService {
       this.accessRequests = [req, ...this.accessRequests.filter((r) => r.peerId !== req.peerId)];
       this.notifyListeners({ type: 'access_request', request: req });
     } else if (type === 'ad') {
-      if (!msg.to || msg.to === this.peerId) {
-        this.notifyListeners({
-          type: 'access_decision',
-          approved: !!msg.ok,
-          permanent: !!msg.perm,
-          requestId: msg.rid || null,
-          targetPeerId: msg.to || null,
-          from: msg.f,
-        });
+      const decision = { ownerPeerId: msg.f, targetPeerId: msg.to, requestId: msg.rid, approved: !!msg.ok, permanent: !!msg.perm, timestamp: msg.ts, ownerSignature: msg.osig };
+      if (msg.to === this.peerId && verifyOwnerDecision(decision)) {
+        this.notifyListeners({ type: 'access_decision', approved: decision.approved, permanent: decision.permanent, requestId: decision.requestId, targetPeerId: decision.targetPeerId, from: decision.ownerPeerId });
       }
     }
   }
@@ -931,6 +942,7 @@ class PublicRelayService {
             selfDestruct: msg.sd || null,
             ts: msg.ts,
             transport: 'webrtc',
+            pubkey: msg.pk,
           });
         }
       } catch {
@@ -1058,9 +1070,11 @@ class PublicRelayService {
     if (!this.localKeyPair) throw new Error('Keypair not initialized');
     const targetPeerId = String(options.peerId || chatId).toUpperCase();
     if (this.isPeerBlocked(targetPeerId)) throw new Error('This contact is blocked');
-    const scope = directKeyScope(this.peerId, targetPeerId, chatId);
-    const sharedKey = deriveSharedKey(scope);
-    const encrypted = encryptCompact(text, sharedKey);
+    const remotePublicKey = this.peerPublicKeys[targetPeerId] || this.peers[targetPeerId]?.publicKey;
+    if (!remotePublicKey) throw new Error('This person has not shared a verified identity key yet. Ask them to open Daakuverse while connected, then try again.');
+    const sharedKey = deriveE2EKey(this.localKeyPair.privateKey, remotePublicKey);
+    const aad = [chatId, this.peerId, targetPeerId].join('|');
+    const encrypted = encryptCompact(text, sharedKey, aad);
 
     // Compact short-key envelope reduces mobile data usage significantly
     const compactPayload = {
@@ -1068,6 +1082,7 @@ class PublicRelayService {
       c: chatId,
       to: targetPeerId,
       f: this.getPeerId(),
+      pk: this.localKeyPair.publicKey,
       p: encrypted,
       ts: Date.now(),
       ...(options.selfDestruct ? { sd: options.selfDestruct } : {}),
@@ -1116,10 +1131,14 @@ class PublicRelayService {
     try {
       if (!msg || msg.from === this.peerId || this.isPeerBlocked(msg.from)) return;
       const senderPeerId = String(msg.from || '').toUpperCase().slice(0, 6);
-      const targetPeerId = String(msg.to || this.peerId || '').toUpperCase();
-      const scope = directKeyScope(senderPeerId, targetPeerId, msg.chatId);
-      const sharedKey = deriveSharedKey(scope);
-      const text = decryptCompact(msg.payload || '', sharedKey);
+      const targetPeerId = String(msg.to || '').toUpperCase();
+      if (targetPeerId !== this.peerId || !isValidHexKey(msg.pubkey) || peerIdFromPublicKey(msg.pubkey) !== senderPeerId) return;
+      const knownKey = this.peerPublicKeys[senderPeerId];
+      if (knownKey && knownKey !== msg.pubkey) return;
+      this.peerPublicKeys[senderPeerId] = msg.pubkey;
+      const sharedKey = deriveE2EKey(this.localKeyPair.privateKey, msg.pubkey);
+      const aad = [msg.chatId, senderPeerId, targetPeerId].join('|');
+      const text = decryptCompact(msg.payload || '', sharedKey, aad);
       const transport = msg.transport || 'relay';
       // Always map incoming peer DMs to the sender's canonical chat room id ('chat_<peerid>')
       // so opening that peer's chatbox on the receiving device shows the full conversation.
@@ -1128,6 +1147,7 @@ class PublicRelayService {
       if (senderPeerId && !this.peers[senderPeerId]) {
         this.addPeer(senderPeerId, {
           name: 'Peer ' + senderPeerId,
+          publicKey: msg.pubkey,
           status: transport === 'webrtc' ? 'online' : 'relay',
         });
       }
@@ -1451,17 +1471,8 @@ class PublicRelayService {
     if (!persisted) throw new Error('Unable to save the pending device request on this device');
     this.notifyListeners({ type: 'access_request', request: req });
 
-    const payload = {
-      t: 'ar',
-      rid,
-      f: this.getPeerId(),
-      n: req.name,
-      h: req.handle,
-      about: req.about,
-      ip: req.ip,
-      dev: req.device,
-      ts: req.joinedAt,
-    };
+    // Never publish names, introductions, IP addresses or device details to public relays.
+    const payload = { t: 'ar', rid, f: this.getPeerId(), ts: req.joinedAt };
     const sent = this.broadcastToRelays(payload, { topic: OWNER_CHANNEL_TOPIC, fanout: true });
     return { id: rid, sent, onlineCount: this.relayConnections.length };
   }
@@ -1533,20 +1544,14 @@ class PublicRelayService {
     return this.safetyReports.slice();
   }
 
-  sendAccessDecision(targetPeerId, approved, requestId = null, permanent = true) {
-    if (!targetPeerId) return false;
-    const pid = String(targetPeerId).toUpperCase();
-    this.accessRequests = this.accessRequests.filter((r) => r.peerId !== pid);
-    const payload = {
-      t: 'ad',
-      f: this.getPeerId(),
-      to: pid,
-      rid: requestId,
-      ok: !!approved,
-      perm: !!approved && !!permanent,
-      ts: Date.now(),
-    };
-    return this.broadcastToRelays(payload, { targetPeerId: pid, topic: OWNER_CHANNEL_TOPIC, fanout: true });
+  async sendAccessDecision(targetPeerId, approved, requestId = null, permanent = true) {
+    if (!targetPeerId || !requestId) throw new Error('A target device and request ID are required.');
+    const decision = { ownerPeerId: this.getPeerId(), targetPeerId: String(targetPeerId).toUpperCase(), requestId: String(requestId), approved: !!approved, permanent: !!approved && !!permanent, timestamp: Date.now() };
+    const ownerSignature = await signOwnerDecision(decision);
+    const sent = this.broadcastToRelays({ t: 'ad', f: decision.ownerPeerId, to: decision.targetPeerId, rid: decision.requestId, ok: decision.approved, perm: decision.permanent, ts: decision.timestamp, osig: ownerSignature }, { targetPeerId: decision.targetPeerId, topic: OWNER_CHANNEL_TOPIC, fanout: true });
+    if (!sent) throw new Error('No relay is currently available. The signed decision was not sent.');
+    this.accessRequests = this.accessRequests.filter((r) => r.peerId !== decision.targetPeerId);
+    return true;
   }
 
   getAccessRequests() {
