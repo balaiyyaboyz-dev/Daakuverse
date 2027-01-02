@@ -923,9 +923,13 @@ class PublicRelayService {
     const existing = this.peerConnections[peerId];
     if (existing?.dc && existing.dc.readyState === 'open') {
       this.transportModes[peerId] = 'webrtc';
+      // A chat may have opened the data channel before a call begins.
+      // Attach newly acquired microphone/camera tracks to that connection too.
+      this.attachLocalStreamToPeer(peerId, this.localMediaStream);
       return existing.dc;
     }
     if (existing?.pc && existing.state === 'connecting') {
+      this.attachLocalStreamToPeer(peerId, this.localMediaStream);
       return null;
     }
 
@@ -1026,23 +1030,31 @@ class PublicRelayService {
       }
     };
     this.attachLocalStreamToPeer(peerId, this.localMediaStream);
-    if (isInitiator) {
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer).then(() => offer))
-        .then((offer) => {
-          this.broadcastToRelays({
-            t: 'sig',
-            st: 'offer',
-            f: this.getPeerId(),
-            to: peerId,
-            sdp: offer,
-            ts: Date.now(),
-          }, { targetPeerId: peerId });
-        })
-        .catch(() => {
-          this.transportModes[peerId] = 'relay';
-        });
-    }
+    // Data channels can establish a connection before a call. Adding audio
+    // or video tracks later must renegotiate the existing peer connection.
+    // onnegotiationneeded covers both the initial offer and later media tracks.
+    pc.onnegotiationneeded = async () => {
+      const entry = this.peerConnections[peerId];
+      if (!entry || entry.pc !== pc || entry.makingOffer || pc.signalingState !== 'stable') return;
+      try {
+        entry.makingOffer = true;
+        const offer = await pc.createOffer();
+        if (pc.signalingState !== 'stable') return;
+        await pc.setLocalDescription(offer);
+        this.broadcastToRelays({
+          t: 'sig',
+          st: 'offer',
+          f: this.getPeerId(),
+          to: peerId,
+          sdp: pc.localDescription || offer,
+          ts: Date.now(),
+        }, { targetPeerId: peerId });
+      } catch {
+        this.transportModes[peerId] = 'relay';
+      } finally {
+        if (entry) entry.makingOffer = false;
+      }
+    };
   }
 
   _flushPendingIceCandidates(peerId) {
