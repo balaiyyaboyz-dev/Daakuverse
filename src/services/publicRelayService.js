@@ -1065,37 +1065,49 @@ class PublicRelayService {
     pending.forEach((candidate) => entry.pc.addIceCandidate(candidate).catch(() => {}));
   }
 
-  handleIncomingSignal(msg) {
+  async handleIncomingSignal(msg) {
     if (!msg || (msg.to && msg.to !== this.peerId) || msg.from === this.peerId) return;
     const PeerConn = NativeRTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined);
     if (typeof PeerConn !== 'function') return;
 
     const remoteId = msg.from;
     try {
+      let entry = this.peerConnections[remoteId];
       if (msg.signalType === 'offer' && msg.sdp) {
-        const pc = new PeerConn({ iceServers: this.getIceServers() });
-        this.peerConnections[remoteId] = { pc, dc: null, state: 'connecting', answering: false };
-        this._wirePeerConnection(remoteId, pc, false);
+        // Reuse an existing data-channel connection. Replacing it for a later
+        // media renegotiation drops the channel and can strand the call.
+        if (!entry?.pc || entry.pc.connectionState === 'closed') {
+          const pc = new PeerConn({ iceServers: this.getIceServers() });
+          entry = { pc, dc: null, state: 'connecting', answering: false, makingOffer: false };
+          this.peerConnections[remoteId] = entry;
+          this._wirePeerConnection(remoteId, pc, false);
+        }
+        const pc = entry.pc;
+        const offerCollision = entry.makingOffer || pc.signalingState !== 'stable';
+        // Deterministic perfect-negotiation roles prevent both peers from
+        // accepting simultaneous offers and leaving each other in have-local-offer.
+        const polite = String(this.peerId || '') > String(remoteId || '');
+        if (offerCollision && !polite) {
+          entry.ignoreOffer = true;
+          return;
+        }
+        if (offerCollision && polite && pc.signalingState === 'have-local-offer') {
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
+        entry.ignoreOffer = false;
+        await pc.setRemoteDescription(msg.sdp);
+        this._flushPendingIceCandidates(remoteId);
+        // The callee answers only after the user accepts and grants media access.
         this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
-        pc.setRemoteDescription(msg.sdp)
-          .then(() => {
-            this._flushPendingIceCandidates(remoteId);
-            // Wait for the callee to accept and grant microphone/camera access.
-            // attachLocalStreamToPeer() will create the answer once tracks exist.
-            this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
-          })
-          .catch(() => {
-            this.transportModes[remoteId] = 'relay';
-          });
       } else if (msg.signalType === 'answer' && msg.sdp) {
-        const entry = this.peerConnections[remoteId];
         if (entry?.pc) {
-          entry.pc.setRemoteDescription(msg.sdp).catch(() => {});
+          await entry.pc.setRemoteDescription(msg.sdp);
+          this._flushPendingIceCandidates(remoteId);
         }
       } else if (msg.signalType === 'ice-candidate' && msg.candidate) {
-        const entry = this.peerConnections[remoteId];
+        if (entry?.ignoreOffer) return;
         if (entry?.pc?.remoteDescription) {
-          entry.pc.addIceCandidate(msg.candidate).catch(() => {});
+          await entry.pc.addIceCandidate(msg.candidate);
         } else {
           const queue = this.pendingIceCandidates[remoteId] || [];
           if (queue.length < 64) queue.push(msg.candidate);
@@ -1104,6 +1116,7 @@ class PublicRelayService {
       }
     } catch {
       this.transportModes[remoteId] = 'relay';
+      this.notifyListeners({ type: 'transport', peerId: remoteId, transport: 'relay' });
     }
   }
 
