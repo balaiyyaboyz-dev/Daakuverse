@@ -197,13 +197,14 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       return;
     }
 
-    const stream = await relayService.getLocalMediaStream({ audio: !isMuted, video: true });
+    const stream = await relayService.getLocalMediaStream({ audio: true, video: true });
     if (!stream) {
       Alert.alert('Camera unavailable', 'Daakuverse could not access your camera. Check app permissions and try again.');
       return;
     }
     relayService.stopMediaStream(streamRef.current);
     streamRef.current = stream;
+    if (isMuted) relayService.toggleMediaTrack(stream, 'audio', false);
     setMediaReady(true);
     setIsVideo(true);
     try {
