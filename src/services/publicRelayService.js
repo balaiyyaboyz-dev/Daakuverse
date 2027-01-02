@@ -1362,9 +1362,11 @@ class PublicRelayService {
     pc.createAnswer()
       .then((answer) => pc.setLocalDescription(answer).then(() => answer))
       .then((answer) => this.broadcastToRelays({
-        t: 'sig', st: 'answer', f: this.getPeerId(), to: peerId, sdp: answer, ts: Date.now(),
+        t: 'sig', st: 'answer', f: this.getPeerId(), to: peerId,
+        sdp: pc.localDescription || answer, ts: Date.now(),
       }, { targetPeerId: peerId }))
-      .catch(() => { entry.answering = false; this.transportModes[peerId] = 'relay'; });
+      .catch(() => { this.transportModes[peerId] = 'relay'; })
+      .finally(() => { entry.answering = false; });
   }
 
   attachLocalStreamToPeer(peerId, stream = this.localMediaStream) {
