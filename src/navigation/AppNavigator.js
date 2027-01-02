@@ -7,6 +7,7 @@ import ChatListScreen from '../screens/ChatListScreen';
 import ChatRoomScreen from '../screens/ChatRoomScreen';
 import AnonymousChatScreen from '../screens/AnonymousChatScreen';
 import SettingsScreen from '../screens/SettingsScreen';
+import ProfileScreen from '../screens/ProfileScreen';
 import CallScreen from '../screens/CallScreen';
 
 const Stack = createStackNavigator();
@@ -33,6 +34,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
             <Stack.Screen name="Call">
               {(props) => <CallScreen {...props} ip={ip} ipApproved={ipApproved} />}
             </Stack.Screen>
+            <Stack.Screen name="Profile">{(props) => <ProfileScreen {...props} {...shared} onLogout={logout} />}</Stack.Screen>
             <Stack.Screen name="Settings">
               {(props) => <SettingsScreen {...props} {...shared} />}
             </Stack.Screen>
