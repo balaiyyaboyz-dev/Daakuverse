@@ -90,7 +90,7 @@ export default function AccessRequestScreen({
         Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect.');
         return;
       }
-      if (typeof onBootstrapOwner === 'function') onBootstrapOwner(name.trim(), ownerCode.trim(), about.trim());
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner(name.trim(), ownerCode.trim(), about.trim(), cleanHandle);
       return;
     }
     if (typeof onCreateAccount === 'function') onCreateAccount(name.trim(), about.trim(), cleanHandle, false);
