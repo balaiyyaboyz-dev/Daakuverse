@@ -1,0 +1,8 @@
+# Local secrets — never commit
+/owner-private-key.json
+
+# Node / Expo generated files
+/node_modules/
+/.expo/
+/dist/
+/web-build/
