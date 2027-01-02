@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView, Alert } from 'react-native';
 import { RTCView } from '@stream-io/react-native-webrtc';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, EncryptedBadge } from '../components';
@@ -57,26 +57,38 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     return () => animation.stop();
   }, [pulse]);
 
-  // Attach local audio/video stream if supported and manage call signaling
+  // Request media only for outgoing calls here. Incoming calls must not
+  // activate the microphone/camera until the user explicitly accepts.
   useEffect(() => {
     let mounted = true;
     const setupCall = async () => {
+      if (initialIncoming) return;
+      if (!peerId) {
+        Alert.alert('Cannot start call', 'This chat does not have a verified peer ID.');
+        safeExit();
+        return;
+      }
       const stream = await relayService.getLocalMediaStream({
         audio: true,
         video: isVideo,
       });
-      if (mounted) {
-        streamRef.current = stream;
-        setMediaReady(!!stream);
-        setLocalStreamUrl(stream?.toURL?.() || null);
+      if (!mounted) {
+        relayService.stopMediaStream(stream);
+        return;
       }
+      if (!stream) {
+        Alert.alert('Media unavailable', 'Daakuverse could not access your microphone' + (isVideo ? ' and camera' : '') + '. Check app permissions and try again.');
+        safeExit();
+        return;
+      }
+      streamRef.current = stream;
+      setMediaReady(true);
+      setLocalStreamUrl(stream?.toURL?.() || null);
 
-      if (!initialIncoming && !activeCallRef.current) {
-        const call = relayService.startCall(peerId || contactName, isVideo ? 'video' : 'voice');
-        if (mounted) {
-          activeCallRef.current = call;
-          setTransport(call.transport || 'relay');
-        }
+      if (!activeCallRef.current) {
+        const call = relayService.startCall(peerId, isVideo ? 'video' : 'voice');
+        activeCallRef.current = call;
+        setTransport(call.transport || 'relay');
       }
     };
     setupCall();
@@ -154,8 +166,12 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         audio: true,
         video: call.mode === 'video' || isVideo,
       });
+      if (!stream) {
+        Alert.alert('Media unavailable', 'Daakuverse could not access your microphone' + ((call.mode === 'video' || isVideo) ? ' and camera' : '') + '. Check app permissions before accepting.');
+        return;
+      }
       streamRef.current = stream;
-      setMediaReady(!!stream);
+      setMediaReady(true);
       setLocalStreamUrl(stream?.toURL?.() || null);
       relayService.attachLocalStreamToPeer(call.peerId || peerId, stream);
       const accepted = relayService.acceptCall(call.id, call.peerId || peerId, call.mode || (isVideo ? 'video' : 'voice'));
