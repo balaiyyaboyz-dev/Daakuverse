@@ -59,7 +59,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
           </>
         )) : (
           <Stack.Screen name="AccessRequest">
-            {(props) => <AccessRequestScreen {...props} onApproved={(name, handle, ownerApproved, permanentApproved) => grantAccess(handle ? String(handle).replace(/[^a-zA-Z0-9_]/g, '').replace(/^@/, '') || undefined : undefined, false, !!ownerApproved, !!permanentApproved)} ip={ip} ipApproved={ipApproved} deviceApproved={deviceApproved} canBootstrapOwner={canBootstrapOwner} onBootstrapOwner={bootstrapOwner} />}
+            {(props) => <AccessRequestScreen {...props} onApproved={(name, handle, ownerApproved, permanentApproved) => grantAccess(handle ? String(handle).replace(/[^a-zA-Z0-9_]/g, '').replace(/^@/, '') || undefined : undefined, false, !!ownerApproved, !!permanentApproved)} ip={ip} ipApproved={ipApproved} deviceApproved={deviceApproved} onBootstrapOwner={bootstrapOwner} />}
           </Stack.Screen>
         )}
       </Stack.Navigator>
