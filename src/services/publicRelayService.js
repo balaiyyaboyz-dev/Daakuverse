@@ -202,7 +202,7 @@ class PublicRelayService {
     this.activeCalls = {};        // callId -> { id, peerId, mode, state, transport, incoming }
     this.listeners = new Set();   // message & event listeners
     this.localKeyPair = null;     // { privateKey (hex), publicKey (hex) }
-    this.peerPublicKeys = {}; // verified peerId -> BIP-340 public key
+    this.peerPublicKeys = {}; // verified peerId -> BIP-340 public key\n    this.identityRequestTimes = {}; // peerId -> last request timestamp
     this.peerId = null;           // 6-char Peer ID
     this.initialized = false;
     this._reconnectTimers = {};   // url -> timeout id
@@ -397,9 +397,7 @@ class PublicRelayService {
     this.persistState();
   }
 
-  getPeers() {
-    return Object.values(this.peers);
-  }
+  getPeers() {\n    return Object.values(this.peers);\n  }\n\n  requestPeerIdentity(peerId) {\n    const target = String(peerId || '').toUpperCase();\n    if (!target || target === this.peerId) return false;\n    if (this.peerPublicKeys[target] || this.peers[target]?.publicKey) return true;\n    const now = Date.now();\n    if (now - (this.identityRequestTimes[target] || 0) < 10000) return false;\n    this.identityRequestTimes[target] = now;\n    return this.broadcastToRelays({ t: 'iq', f: this.getPeerId(), to: target, ts: now }, { targetPeerId: target, topic: IDENTITY_TOPIC, fanout: true });\n  }
 
   setPeerStatus(peerId, status) {
     if (this.peers[peerId]) {
@@ -619,7 +617,7 @@ class PublicRelayService {
     if (!this.peers[verifiedPeerId]) this.addPeer(verifiedPeerId, { name: 'Peer ' + verifiedPeerId, publicKey: ev.pubkey });
     else this.peers[verifiedPeerId].publicKey = ev.pubkey;
     this.persistState();
-    if (msg.t === 'id') this.notifyListeners({ type: 'peer_identity', peerId: verifiedPeerId, publicKey: ev.pubkey });
+    if (msg.t === 'id') this.notifyListeners({ type: 'peer_identity', peerId: verifiedPeerId, publicKey: ev.pubkey });\n    if (msg.t === 'iq' && msg.to === this.peerId) {\n      this.broadcastToRelays({ t: 'id', f: this.getPeerId(), to: verifiedPeerId, ts: Date.now() }, { targetPeerId: verifiedPeerId, topic: IDENTITY_TOPIC, fanout: true });\n    }
 
     const type = msg.t;
     if (type === 'm') {
@@ -1081,7 +1079,7 @@ class PublicRelayService {
     const targetPeerId = String(options.peerId || chatId).toUpperCase();
     if (this.isPeerBlocked(targetPeerId)) throw new Error('This contact is blocked');
     const remotePublicKey = this.peerPublicKeys[targetPeerId] || this.peers[targetPeerId]?.publicKey;
-    if (!remotePublicKey) throw new Error('This person has not shared a verified identity key yet. Ask them to open Daakuverse while connected, then try again.');
+    if (!remotePublicKey) {\n      this.requestPeerIdentity(targetPeerId);\n      throw new Error('Requesting this person’s verified identity key. Wait a moment and try sending again.');\n    }
     const sharedKey = deriveE2EKey(this.localKeyPair.privateKey, remotePublicKey);
     const aad = [chatId, this.peerId, targetPeerId].join('|');
     const encrypted = encryptCompact(text, sharedKey, aad);
