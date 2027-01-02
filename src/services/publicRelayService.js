@@ -600,6 +600,17 @@ class PublicRelayService {
         candidate: msg.cand,
         ts: msg.ts || ev.created_at * 1000,
       });
+    } else if (type === 'dp') {
+      if (msg.f && msg.f !== this.peerId) {
+        this.notifyListeners({ type: 'discovery_profile', profile: {
+          peerId: msg.f,
+          name: msg.n || 'Daakuverse member',
+          interests: Array.isArray(msg.i) ? msg.i : [],
+          goals: Array.isArray(msg.g) ? msg.g : [],
+          communication: msg.c || null,
+          updatedAt: msg.ts || Date.now(),
+        }});
+      }
     } else if (type === 'lp') {
       this.handleIncomingLobbyPost({
         id: ev.id,
@@ -1504,6 +1515,22 @@ class PublicRelayService {
     }, { topic: ANON_LOBBY_TOPIC });
     this.notifyListeners({ type: 'lobby_matched', peerId: nextId });
     return nextId;
+  }
+
+  publishDiscoveryProfile(profile = {}) {
+    const interests = Array.isArray(profile.interests) ? profile.interests.slice(0, 12) : [];
+    const goals = Array.isArray(profile.goals) ? profile.goals.slice(0, 5) : [];
+    if (interests.length < 2) throw new Error('Choose at least two interests before sharing.');
+    this.broadcastToRelays({
+      t: 'dp',
+      f: this.getPeerId(),
+      n: String(profile.name || 'Daakuverse member').slice(0, 40),
+      i: interests,
+      g: goals,
+      c: ['Direct', 'Balanced', 'Thoughtful'].includes(profile.communication) ? profile.communication : 'Balanced',
+      ts: Date.now(),
+    }, { topic: ANON_LOBBY_TOPIC });
+    return true;
   }
 
   addLobbyPost(text, meta = {}) {
