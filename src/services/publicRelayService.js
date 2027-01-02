@@ -21,6 +21,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { schnorr } from '@noble/curves/secp256k1.js';
+import * as Crypto from 'expo-crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { RTCPeerConnection as NativeRTCPeerConnection, mediaDevices as nativeMediaDevices } from '@stream-io/react-native-webrtc';
@@ -119,29 +120,23 @@ function base64ToBytes(b64) {
   return new Uint8Array(out);
 }
 
-// Random 6-char readable Peer ID
-function randomPeerId() {
+// A short, stable Peer ID derived from the public signing key. This binds the
+// human-readable ID to the cryptographic identity instead of choosing it at random.
+function peerIdFromPublicKey(publicKey) {
+  if (!isValidHexKey(publicKey)) throw new Error('Invalid public key');
+  const digest = sha256(hexToBytes(publicKey));
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
+  for (let i = 0; i < 6; i++) out += alphabet[digest[i] & 31];
   return out;
 }
 
-// Generate a valid 32-byte secp256k1 private key (pure JS, Hermes-safe)
+// Generate a private key with the platform CSPRNG. Never fall back to Math.random.
 function generatePrivateKeyBytes() {
-  const bytes = new Uint8Array(32);
-  if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    // Fallback CSPRNG-seeded hash mixer for environments without WebCrypto
-    const seed = encodeUtf8(Date.now() + ':' + Math.random() + ':' + Math.random() + ':' + Math.random());
-    const digest = sha256(seed);
-    bytes.set(digest);
+  const bytes = Crypto.getRandomBytes(32);
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 32 || bytes.every((b) => b === 0)) {
+    throw new Error('Secure random number generation is unavailable');
   }
-  // Ensure non-zero
-  if (bytes.every((b) => b === 0)) bytes[31] = 1;
   return bytes;
 }
 
@@ -246,7 +241,8 @@ class PublicRelayService {
         const sk = hexToBytes(parsed.privateKey);
         const pk = bytesToHex(schnorr.getPublicKey(sk));
         this.localKeyPair = { privateKey: parsed.privateKey.toLowerCase(), publicKey: pk };
-        this.peerId = String(storedPeerId).toUpperCase().slice(0, 6);
+        this.peerId = peerIdFromPublicKey(pk);
+        if (storedPeerId !== this.peerId) await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
         if (parsed.publicKey !== pk) {
           await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
         }
@@ -257,14 +253,16 @@ class PublicRelayService {
       const sk = generatePrivateKeyBytes();
       const pk = bytesToHex(schnorr.getPublicKey(sk));
       this.localKeyPair = { privateKey: bytesToHex(sk), publicKey: pk };
-      this.peerId = storedPeerId && /^[A-Z2-9]{6}$/.test(storedPeerId) ? storedPeerId : randomPeerId();
+      this.peerId = peerIdFromPublicKey(pk);
       await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
       await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
     } catch {
       const sk = generatePrivateKeyBytes();
       const pk = bytesToHex(schnorr.getPublicKey(sk));
       this.localKeyPair = { privateKey: bytesToHex(sk), publicKey: pk };
-      this.peerId = randomPeerId();
+      this.peerId = peerIdFromPublicKey(pk);
+      await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
+      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
     }
   }
 
@@ -557,8 +555,16 @@ class PublicRelayService {
   }
 
   _handleNostrEvent(ev) {
-    if (!ev || !ev.id || typeof ev.content !== 'string') return;
-    if (this._markSeen(ev.id)) return; // deduplicate across failover relays
+    if (!ev || !/^[0-9a-f]{64}$/.test(ev.id || '') || !/^[0-9a-f]{64}$/.test(ev.pubkey || '') || !/^[0-9a-f]{128}$/.test(ev.sig || '') || typeof ev.content !== 'string' || !Number.isInteger(ev.created_at) || ev.kind !== NOSTR_EPHEMERAL_KIND || !Array.isArray(ev.tags)) return;
+    // Verify NIP-01 event hash and BIP-340 signature before trusting any payload.
+    try {
+      const serialized = JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]);
+      const calculatedId = bytesToHex(sha256(encodeUtf8(serialized)));
+      if (calculatedId !== ev.id || !schnorr.verify(hexToBytes(ev.sig), hexToBytes(ev.id), hexToBytes(ev.pubkey))) return;
+    } catch {
+      return;
+    }
+    if (this._markSeen(ev.id)) return; // deduplicate only verified events
     let msg = null;
     try {
       msg = JSON.parse(ev.content);
@@ -566,6 +572,9 @@ class PublicRelayService {
       return;
     }
     if (!msg || typeof msg !== 'object') return;
+    // The sender's short Peer ID must be derived from the signing public key.
+    const verifiedPeerId = peerIdFromPublicKey(ev.pubkey);
+    if (String(msg.f || '').toUpperCase() !== verifiedPeerId) return;
     // Ignore our own echoed events
     if (msg.f && msg.f === this.peerId) return;
 
@@ -1597,8 +1606,8 @@ class PublicRelayService {
       if (parsed && parsed.peerId && parsed.keypair && isValidHexKey(parsed.keypair.privateKey)) {
         const sk = hexToBytes(parsed.keypair.privateKey);
         const pk = bytesToHex(schnorr.getPublicKey(sk));
-        this.peerId = String(parsed.peerId).toUpperCase().slice(0, 6);
         this.localKeyPair = { privateKey: parsed.keypair.privateKey.toLowerCase(), publicKey: pk };
+        this.peerId = peerIdFromPublicKey(pk);
         await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
         await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
         // Re-subscribe all open relays to the restored Peer ID
