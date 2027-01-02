@@ -58,7 +58,7 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
       return;
     }
     if (!trimmedName || !trimmedHandle) {
-      Alert.alert('Missing details', 'Enter both a code name and a handle.');
+      Alert.alert('Missing details', 'Enter a code name and username, or enter the Owner Code in the username box.');
       return;
     }
 
@@ -122,12 +122,12 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
           placeholder="e.g. Kael Vex"
           placeholderTextColor={Colors.textMuted}
         />
-        <Text style={styles.label}>HANDLE</Text>
+        <Text style={styles.label}>USERNAME / OWNER CODE</Text>
         <TextInput
           style={styles.input}
           value={handle}
           onChangeText={setHandle}
-          placeholder="e.g. @kael_vex"
+          placeholder="Username or daily Owner Code"
           placeholderTextColor={Colors.textMuted}
           autoCapitalize="none"
           autoCorrect={false}
