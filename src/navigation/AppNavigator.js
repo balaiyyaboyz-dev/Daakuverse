@@ -18,7 +18,7 @@ const Stack = createStackNavigator();
 // Screens receive live App state/callbacks as direct props via render
 // functions (not initialParams, whose later changes React Navigation
 // explicitly ignores), so ip/ipApproved/user never go stale.
-export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, grantAccess, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
+export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
   const shared = { userId: user?.id, userName: user?.name, userHandle: user?.handle, isOwner: user?.isOwner, ip, ipApproved, onBlock, onReport, onDeleteAccount };
   return (
     <NavigationContainer>
@@ -26,7 +26,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
         {user && !user.deleted ? (user.isOwner ? (
           <>
             <Stack.Screen name="OwnerApproval">
-              {(props) => <OwnerApprovalScreen {...props} onAccessGranted={grantAccess} deviceAccounts={deviceAccounts} deviceProfile={deviceProfile} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
+              {(props) => <OwnerApprovalScreen {...props} deviceAccounts={deviceAccounts} deviceProfile={deviceProfile} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
             </Stack.Screen>
             <Stack.Screen name="HomeFeed">{(props) => <HomeScreen {...props} {...shared} />}</Stack.Screen>
             <Stack.Screen name="Discover">{(props) => <DiscoverScreen {...props} {...shared} />}</Stack.Screen>
