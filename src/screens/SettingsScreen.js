@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput 
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, SectionListRow } from '../components';
 import QrCode from '../components/QrCode';
-import { approvedUsers, blockedContacts, chats } from '../data/mock';
+import { approvedUsers, chats } from '../data/mock';
 import relayService from '../services/publicRelayService';
 
 function relayStatusColor(status) {
@@ -22,7 +22,7 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
   const onBlock = onBlockProp ?? route?.params?.onBlock;
   const onReport = onReportProp ?? route?.params?.onReport;
   const onDeleteAccount = onDeleteAccountProp ?? route?.params?.onDeleteAccount;
-  const [blocked, setBlocked] = useState(userId ? blockedContacts[userId] || [] : []);
+  const [blocked, setBlocked] = useState(() => relayService.getBlockedPeers().map((item) => item.id));
   const [reportText, setReportText] = useState('');
   const [peerId, setPeerId] = useState(() => relayService.getPeerId());
   const [qrPayload, setQrPayload] = useState(() => relayService.getShareablePayload());
@@ -31,6 +31,15 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
   const [exportedKey, setExportedKey] = useState('');
   const [importVisible, setImportVisible] = useState(false);
   const [importInput, setImportInput] = useState('');
+
+  useEffect(() => {
+    const unsubscribeBlocked = relayService.subscribe((event) => {
+      if (event?.type === 'blocked_peers_updated') {
+        setBlocked(relayService.getBlockedPeers().map((item) => item.id));
+      }
+    });
+    return unsubscribeBlocked;
+  }, []);
 
   useEffect(() => {
     const refresh = () => {
@@ -85,8 +94,7 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
 
   const handleBlock = (contactId) => {
     if (typeof onBlock === 'function') onBlock(contactId);
-    setBlocked((prev) => (prev.includes(contactId) ? prev : [...prev, contactId]));
-    Alert.alert('Contact blocked');
+    setBlocked(relayService.getBlockedPeers().map((item) => item.id));
   };
 
   const handleDelete = () => {
@@ -109,7 +117,7 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
     setReportText('');
   };
 
-  const firstContact = approvedUsers[0];
+  const firstContact = relayService.getPeers()[0];
 
   return (
     <View style={styles.container}>
@@ -203,8 +211,8 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
           <SectionListRow
             icon="⛔"
             title="Block Contact"
-            subtitle={firstContact ? 'Prevent ' + firstContact.name + ' from messaging you' : 'Prevent a contact from messaging you'}
-            onPress={() => handleBlock(firstContact ? firstContact.id : 'user_1')}
+            subtitle={firstContact ? 'Prevent ' + firstContact.name + ' from messaging you' : 'Add a person before blocking them'}
+            onPress={() => firstContact ? handleBlock(firstContact.id) : Alert.alert('No contacts yet', 'Add a person to Daakuverse before blocking them.')}
           />
           <View style={styles.rowDivider} />
           <SectionListRow
@@ -220,14 +228,14 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
           {blocked.length === 0 ? (
             <Text style={styles.emptyText}>No blocked contacts</Text>
           ) : blocked.map((item) => {
-            const contact = approvedUsers.find((u) => u.id === item);
+            const contact = relayService.getBlockedPeers().find((u) => u.id === item);
             return (
               <SectionListRow
                 key={item}
                 icon="⛔"
-                title={contact ? contact.name : item}
-                subtitle={contact ? contact.handle : 'Blocked contact'}
-                showChevron={false}
+                title={contact?.name || item}
+                subtitle="Blocked on this device · tap to unblock"
+                onPress={() => relayService.unblockPeer(item)}
               />
             );
           })}
