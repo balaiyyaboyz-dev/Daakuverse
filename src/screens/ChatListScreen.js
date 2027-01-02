@@ -231,7 +231,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
       )}
 
       <View style={styles.searchBar}>
-        <SearchBar value={search} onChangeText={handleSearchChange} placeholder="Search contacts..." />
+        <SearchBar value={search} onChangeText={handleSearchChange} placeholder="Search contacts or enter Owner Code..." />
       </View>
 
       <View style={styles.addPeerBar}>
