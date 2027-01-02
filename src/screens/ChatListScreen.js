@@ -8,10 +8,11 @@ import { notifyIncomingCall } from '../services/callNotificationService';
 import { verifyOwnerCode } from '../security/ownerCode';
 
 const TABS = [
-  { id: 'chats', label: 'Chats', icon: '💬' },
-  { id: 'hubs', label: 'Hubs', icon: '◎' },
-  { id: 'calls', label: 'Calls', icon: '☎' },
-  { id: 'settings', label: 'Settings', icon: '⚙' },
+  { id: 'home', label: 'Home', icon: '⌂' },
+  { id: 'chats', label: 'Chats', icon: '◉' },
+  { id: 'create', label: 'Create', icon: '+' },
+  { id: 'discover', label: 'Discover', icon: '◎' },
+  { id: 'profile', label: 'Profile', icon: '◯' },
 ];
 
 export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp, ip: ipProp, expiresAt: expiresAtProp, onLogout: onLogoutProp, onBootstrapOwner }) {
@@ -135,9 +136,8 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     });
   };
   const goTab = (id) => {
-    if (id === 'hubs') navigation.navigate('AnonymousChat');
-    else if (id === 'calls') navigation.navigate('Call', { contactName: filtered[0]?.participantName || 'Unknown' });
-    else if (id === 'settings') navigation.navigate('Settings');
+    if (id === 'home' || id === 'discover' || id === 'create') navigation.navigate('AnonymousChat');
+    else if (id === 'profile') navigation.navigate('Profile');
   };
 
   return (
