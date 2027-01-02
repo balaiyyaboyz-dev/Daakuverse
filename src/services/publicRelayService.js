@@ -308,8 +308,9 @@ class PublicRelayService {
         blockedPeers: this.blockedPeers,
         safetyReports: this.safetyReports.slice(-200),
       }));
+      return true;
     } catch {
-      // silent
+      return false;
     }
   }
 
@@ -1429,7 +1430,7 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   // Cross-device Access Requests & Owner Approval (real Nostr routing)
   // ------------------------------------------------------------------
-  sendAccessRequest({ name, about, handle, ip, device } = {}) {
+  async sendAccessRequest({ name, about, handle, ip, device } = {}) {
     const rid = 'ar_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const req = {
       id: rid,
@@ -1446,7 +1447,8 @@ class PublicRelayService {
     // Keep the request locally until the device is approved. Re-requesting
     // refreshes the request ID but never clears the pending state.
     this.pendingAccessRequest = req;
-    this.persistState();
+    const persisted = await this.persistState();
+    if (!persisted) throw new Error('Unable to save the pending device request on this device');
     this.notifyListeners({ type: 'access_request', request: req });
 
     const payload = {
