@@ -102,6 +102,7 @@ export default function AccessRequestScreen({
     });
     const savedRequest = relayService.getPendingAccessRequest();
     pendingRef.current = savedRequest;
+    setSubmitting(false);
     setPendingStatus('pending');
     setAwaitingApproval(true);
     setDeliveryNote(result?.sent
