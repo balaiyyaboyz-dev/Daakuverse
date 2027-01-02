@@ -87,4 +87,4 @@ console.log('Date (India): ' + date);
 console.log('\n' + date + '.' + signatureHex + '\n');
 console.log('Private key: ' + PRIVATE_PATH);
 console.log('Public key module updated: ' + PUBLIC_MODULE_PATH);
-console.log('IMPORTANT: Commit the public-key module, but NEVER commit or share owner-private-key.json.');
+console.log('Open owner-private-key.json and copy privateKeySeedHex into Owner Command → Securely Import Owner Key.');\nconsole.log('Commit src/security/ownerPublicKey.js, but NEVER commit or share owner-private-key.json.');
