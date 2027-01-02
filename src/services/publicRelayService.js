@@ -1780,22 +1780,30 @@ class PublicRelayService {
   async importAccountKey(raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.peerId && parsed.keypair && isValidHexKey(parsed.keypair.privateKey)) {
-        const sk = hexToBytes(parsed.keypair.privateKey);
-        const pk = bytesToHex(schnorr.getPublicKey(sk));
-        this.localKeyPair = { privateKey: parsed.keypair.privateKey.toLowerCase(), publicKey: pk };
-        this.peerId = peerIdFromPublicKey(pk);
-        await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
-        await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-        // Re-subscribe all open relays to the restored Peer ID
-        this.relayConnections.forEach((c) => this._subscribeRelay(c.ws));
-        this.notifyListeners({ type: 'identity_updated', peerId: this.peerId });
-        return true;
-      }
+      if (!parsed || !parsed.peerId || !parsed.keypair || !isValidHexKey(parsed.keypair.privateKey)) return false;
+      const privateKey = parsed.keypair.privateKey.toLowerCase();
+      const sk = hexToBytes(privateKey);
+      const publicKey = bytesToHex(schnorr.getPublicKey(sk));
+      const peerId = peerIdFromPublicKey(publicKey);
+      if (String(parsed.peerId).toUpperCase() !== peerId) return false;
+
+      const keypair = { privateKey, publicKey };
+      const secureKey = 'daakuverse.device.identity-keypair.v1';
+      await SecureStore.setItemAsync(secureKey, JSON.stringify(keypair), {
+        keychainService: 'daakuverse-device-identity',
+      });
+      await AsyncStorage.removeItem(STORAGE_KEYS.KEYPAIR);
+      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, peerId);
+
+      this.localKeyPair = keypair;
+      this.peerId = peerId;
+      this.relayConnections.forEach((connection) => this._subscribeRelay(connection.ws));
+      this.notifyListeners({ type: 'identity_updated', peerId });
+      return true;
     } catch {
-      // invalid backup
+      // Invalid backup or secure-storage failure; retain the current identity.
+      return false;
     }
-    return false;
   }
 
   // ------------------------------------------------------------------
