@@ -25,6 +25,7 @@ export default function App() {
   const [deviceApproved, setDeviceApproved] = useState(false);
   const [deviceProfile, setDeviceProfile] = useState(null);
   const [deviceAccounts, setDeviceAccounts] = useState([]);
+  const [ownerReturnUser, setOwnerReturnUser] = useState(null);
 
   const getIpRecords = useCallback(async () => {
     try {
@@ -274,18 +275,24 @@ export default function App() {
     Alert.alert('Account created', 'Your account is ready on this approved device.');
   };
 
-  const bootstrapOwner = async (fullName, code, about, requestedHandle) => {
+  const bootstrapOwner = async (fullName, code) => {
     if (!verifyOwnerCode(code)) {
-      Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect. Owner Mode was not activated.');
-      return;
+      Alert.alert('Invalid Owner Code', 'The Owner Code is incorrect or has expired. Owner Mode was not activated.');
+      return false;
     }
-    try {
-      // Owner Code grants a temporary Owner session only; it must not approve this device.
-      const base = String(fullName || 'owner').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-      await createAccount(fullName, about, requestedHandle || base || 'owner', true);
-    } catch {
-      Alert.alert('Setup failed', 'The device profile could not be saved. Please try again.');
-    }
+    // Owner Mode is a temporary privilege session, not an account. Preserve
+    // the normal account in storage and restore it when Owner Mode ends.
+    setOwnerReturnUser(user || null);
+    setUser({
+      id: 'owner_session_' + Date.now(),
+      name: 'Owner',
+      handle: '@owner',
+      isOwner: true,
+      isTemporaryOwnerSession: true,
+      createdAt: Date.now(),
+      expiresAt: null,
+    });
+    return true;
   };
 
   const approveIp = async (ipAddress) => {
@@ -349,10 +356,10 @@ export default function App() {
   };
 
   const onKillerSwitch = async () => {
-    // Leaving Owner Mode ends this temporary session. Device approval is not
-    // granted by Owner Code, so the installation returns to device approval.
-    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
-    setUser(null);
+    // Restore the account that was active before Owner Mode. If Owner Mode
+    // was entered before device approval, return to the approval screen.
+    setUser(ownerReturnUser || null);
+    setOwnerReturnUser(null);
   };
 
   return (
