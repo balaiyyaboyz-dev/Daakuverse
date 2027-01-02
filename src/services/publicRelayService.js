@@ -932,14 +932,10 @@ class PublicRelayService {
 
     const refreshLead = Math.min(60000, Math.max(10000, Math.floor(remaining * 0.2)));
     const delay = Math.max(10000, remaining - refreshLead);
-    this.turnRefreshTimer = setTimeout(async () => {
-      const refreshed = await this.loadTurnIceServers({ force: true });
-      if (!refreshed && this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now()) {
-        const retryDelay = Math.max(5000, Math.min(30000, this.turnIceServersExpiresAt - Date.now() - 5000));
-        this.turnRefreshTimer = setTimeout(() => {
-          this.loadTurnIceServers({ force: true });
-        }, retryDelay);
-      }
+    this.turnRefreshTimer = setTimeout(() => {
+      // loadTurnIceServers schedules a bounded retry itself if the endpoint
+      // is temporarily unavailable, avoiding duplicate refresh timers.
+      this.loadTurnIceServers({ force: true });
     }, delay);
   }
 
