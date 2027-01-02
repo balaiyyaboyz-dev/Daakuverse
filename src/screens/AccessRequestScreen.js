@@ -3,7 +3,6 @@ import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, Platform, S
 import { Colors, Spacing, BorderRadius } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
-import { verifyOwnerCode } from '../security/ownerCode';
 
 export default function AccessRequestScreen({
   route,
@@ -11,19 +10,16 @@ export default function AccessRequestScreen({
   deviceProfile: deviceProfileProp,
   onDeviceApproved: onDeviceApprovedProp,
   onCreateAccount: onCreateAccountProp,
-  onBootstrapOwner: onBootstrapOwnerProp,
   ip: ipProp,
 }) {
   const deviceApproved = deviceApprovedProp ?? route?.params?.deviceApproved ?? false;
   const deviceProfile = deviceProfileProp ?? route?.params?.deviceProfile ?? null;
   const onDeviceApproved = onDeviceApprovedProp ?? route?.params?.onDeviceApproved;
   const onCreateAccount = onCreateAccountProp ?? route?.params?.onCreateAccount;
-  const onBootstrapOwner = onBootstrapOwnerProp ?? route?.params?.onBootstrapOwner;
   const ip = ipProp ?? route?.params?.ip;
   const [name, setName] = useState(() => deviceProfile?.fullName || '');
   const [about, setAbout] = useState(() => deviceProfile?.about || '');
   const [handle, setHandle] = useState('');
-  const [ownerCode, setOwnerCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [deliveryNote, setDeliveryNote] = useState('');
@@ -52,19 +48,15 @@ export default function AccessRequestScreen({
   const submitDeviceRequest = () => {
     const fullName = name.trim();
     const details = about.trim();
+    if (typeof onBootstrapOwner === 'function' && verifyOwnerCode(fullName)) {
+      onBootstrapOwner('Owner', fullName);
+      return;
+    }
     if (!fullName || details.length < 10) {
       Alert.alert('More details needed', 'Enter your real name and at least a short introduction (10 characters or more).');
       return;
     }
-    if (ownerCode.trim()) {
-      if (!verifyOwnerCode(ownerCode.trim())) {
-        Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect.');
-        return;
-      }
-      if (typeof onBootstrapOwner === 'function') onBootstrapOwner(fullName, ownerCode.trim(), details);
-      return;
-    }
-    pendingRef.current = { name: fullName, about: details };
+        pendingRef.current = { name: fullName, about: details };
     setSubmitting(true);
     setAwaitingApproval(true);
     const result = relayService.sendAccessRequest({
@@ -111,24 +103,26 @@ export default function AccessRequestScreen({
               : 'Enter your real details so an Owner can review this device. Accounts are created only after device approval.'}
           </Text>
 
-          <Text style={styles.label}>REAL NAME</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Your full name" placeholderTextColor={Colors.textMuted} autoCapitalize="words" />
-          <Text style={styles.label}>ABOUT YOU</Text>
-          <TextInput style={[styles.input, styles.aboutInput]} value={about} onChangeText={setAbout} placeholder="A short introduction (at least 10 characters)" placeholderTextColor={Colors.textMuted} multiline />
+          <Text style={styles.label}>{deviceApproved ? 'REAL NAME' : 'YOUR NAME OR OWNER CODE'}</Text>
+          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder={deviceApproved ? 'Your full name' : 'Enter your real name, or Owner Code'} placeholderTextColor={Colors.textMuted} autoCapitalize="none" autoCorrect={false} />
+          {(!deviceApproved && !verifyOwnerCode(name.trim())) && <>
+            <Text style={styles.label}>ABOUT YOU</Text>
+            <TextInput style={[styles.input, styles.aboutInput]} value={about} onChangeText={setAbout} placeholder="A short introduction (at least 10 characters)" placeholderTextColor={Colors.textMuted} multiline />
+          </>}
+          {deviceApproved && <>
+            <Text style={styles.label}>ABOUT YOU</Text>
+            <TextInput style={[styles.input, styles.aboutInput]} value={about} onChangeText={setAbout} placeholder="A short introduction" placeholderTextColor={Colors.textMuted} multiline />
+          </>}
           {deviceApproved ? (
             <>
               <Text style={styles.label}>USERNAME</Text>
               <TextInput style={styles.input} value={handle} onChangeText={setHandle} placeholder="Choose a username" placeholderTextColor={Colors.textMuted} autoCapitalize="none" autoCorrect={false} />
-              <Text style={styles.label}>OWNER PASSCODE (OPTIONAL)</Text>
-              <TextInput style={styles.input} value={ownerCode} onChangeText={setOwnerCode} placeholder="Enter only if you are an Owner" placeholderTextColor={Colors.textMuted} secureTextEntry autoCapitalize="none" autoCorrect={false} />
               <TouchableOpacity style={styles.button} onPress={createUserAccount}>
                 <Text style={styles.buttonText}>CREATE ACCOUNT</Text>
               </TouchableOpacity>
             </>
           ) : (
             <>
-              <Text style={styles.label}>OWNER PASSCODE (OPTIONAL)</Text>
-              <TextInput style={styles.input} value={ownerCode} onChangeText={setOwnerCode} placeholder="Enter only if you are an Owner" placeholderTextColor={Colors.textMuted} autoCapitalize="none" autoCorrect={false} secureTextEntry />
               {awaitingApproval ? (
                 <>
                   <View style={styles.ipWarning}><Text style={styles.ipWarningText}>{deliveryNote || 'Waiting for an Owner to review this device.'}</Text></View>
