@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
 import { NeonText, Avatar, UnreadBadge, SearchBar, StoryRing, TabBar } from '../components';
-import { chats } from '../data/mock';
 import relayService from '../services/publicRelayService';
 import { notifyIncomingCall } from '../services/callNotificationService';
 import { verifyOwnerCode } from '../security/ownerCode';
@@ -113,8 +112,8 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     }
   };
 
-  const filtered = chats.filter((c) =>
-    c.participantName.toLowerCase().includes(search.toLowerCase())
+  const filtered = peers.filter((peer) =>
+    String(peer.name || peer.id || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const openChat = (item) => {
@@ -288,22 +287,19 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         data={filtered}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
-        ListEmptyComponent={<Text style={styles.emptyText}>No conversations match “{search}”.</Text>}
+        ListEmptyComponent={<Text style={styles.emptyText}>{search ? 'No people match “' + search + '”.' : 'No conversations yet. Add someone by invite code or wait for a peer to connect.'}</Text>}
         renderItem={({ item }) => (
-          <TouchableOpacity style={styles.chatRow} activeOpacity={0.75} onPress={() => openChat(item)}>
-            <Avatar name={item.participantName} size={52} online={item.status === 'online'} />
+          <TouchableOpacity style={styles.chatRow} activeOpacity={0.75} onPress={() => openPeerChat(item)}>
+            <Avatar name={item.name || item.id} size={52} />
             <View style={styles.chatInfo}>
               <View style={styles.nameRow}>
-                <Text style={[styles.chatName, !!item.unread && styles.chatNameUnread]} numberOfLines={1}>{item.participantName}</Text>
-                <Text style={[styles.chatTime, !!item.unread && styles.chatTimeUnread]}>{item.lastMessageTime}</Text>
+                <Text style={styles.chatName} numberOfLines={1}>{item.name || 'Peer ' + item.id}</Text>
+                <Text style={styles.chatTime}>{item.status === 'online' ? 'online' : item.status === 'relay' ? 'reachable' : 'recent'}</Text>
               </View>
               <View style={styles.nameRow}>
-                <Text style={styles.chatPreview} numberOfLines={1}>
-                  <Text style={styles.ticks}>✓✓ </Text>{item.lastMessage}
-                </Text>
-                <UnreadBadge count={item.unread} />
+                <Text style={styles.chatPreview} numberOfLines={1}>{(() => { const history = relayService.getChatMessages('chat_' + String(item.id).toLowerCase(), []); const last = history[history.length - 1]; return last?.text || 'Start a conversation'; })()}</Text>
               </View>
-              <Text style={styles.chatHandle}>{item.participantHandle}</Text>
+              <Text style={styles.chatHandle}>@{String(item.id).toLowerCase()}</Text>
             </View>
           </TouchableOpacity>
         )}
