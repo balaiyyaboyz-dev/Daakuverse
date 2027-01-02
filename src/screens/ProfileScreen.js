@@ -3,10 +3,10 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-nati
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { Avatar, SectionListRow } from '../components';
 
-export default function ProfileScreen({ navigation, userId, isOwner, onLogout }) {
+export default function ProfileScreen({ navigation, userId, userName, userHandle, isOwner, onLogout }) {
   const [section, setSection] = useState('Posts');
-  const displayName = userId && !String(userId).startsWith('user_') ? String(userId) : 'Your Name';
-  const handle = '@' + String(userId || 'yourhandle').replace(/^user_/, '').toLowerCase().slice(0, 18);
+  const displayName = userName || (userId && !String(userId).startsWith('user_') ? String(userId) : 'Your Name');
+  const handle = userHandle || ('@' + String(userId || 'yourhandle').replace(/^user_/, '').toLowerCase().slice(0, 18));
   return (
     <View style={styles.container}>
       <View style={styles.header}>
