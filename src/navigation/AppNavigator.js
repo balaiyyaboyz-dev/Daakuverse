@@ -35,6 +35,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
               {(props) => <CallScreen {...props} ip={ip} ipApproved={ipApproved} />}
             </Stack.Screen>
             <Stack.Screen name="Profile">{(props) => <ProfileScreen {...props} {...shared} onLogout={logout} />}</Stack.Screen>
+            <Stack.Screen name="Profile">{(props) => <ProfileScreen {...props} {...shared} onLogout={logout} />}</Stack.Screen>
             <Stack.Screen name="Settings">
               {(props) => <SettingsScreen {...props} {...shared} />}
             </Stack.Screen>
