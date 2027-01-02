@@ -13,7 +13,8 @@ const STORAGE_KEY = '@vault_user';
 const IP_STORAGE_KEY = '@vault_ips';
 const IP_RECORDS_KEY = '@vault_ip_records';
 const DEVICE_APPROVED_KEY = '@vault_device_approved';
-const ACCOUNT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEVICE_PROFILE_KEY = '@vault_device_profile';
+const ACCOUNT_HISTORY_KEY = '@vault_device_accounts';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -22,6 +23,8 @@ export default function App() {
   const [approvedIps, setApprovedIps] = useState([]);
   const [ipRecords, setIpRecords] = useState([]);
   const [deviceApproved, setDeviceApproved] = useState(false);
+  const [deviceProfile, setDeviceProfile] = useState(null);
+  const [deviceAccounts, setDeviceAccounts] = useState([]);
 
   const getIpRecords = useCallback(async () => {
     try {
@@ -151,7 +154,13 @@ export default function App() {
     const loadAccessState = async () => {
       try {
         const approved = await AsyncStorage.getItem(DEVICE_APPROVED_KEY);
-        if (mounted) setDeviceApproved(approved === 'true');
+        const profileRaw = await AsyncStorage.getItem(DEVICE_PROFILE_KEY);
+        const accountsRaw = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
+        if (mounted) {
+          setDeviceApproved(approved === 'true');
+          setDeviceProfile(profileRaw ? JSON.parse(profileRaw) : null);
+          setDeviceAccounts(accountsRaw ? JSON.parse(accountsRaw) : []);
+        }
       } catch {
         if (mounted) setDeviceApproved(false);
       }
@@ -202,39 +211,79 @@ export default function App() {
     return () => { mounted = false; };
   }, []);
 
-  const grantAccess = async (userId, isOwner, ownerApproved = false, permanentApproved = false) => {
-    // Permanent approval belongs to this account, not every account created on the device.
-    const isPermanent = !!(isOwner || permanentApproved);
-    if (isOwner || ipApproved || ownerApproved) {
-      const now = Date.now();
-      const newUser = {
-        id: userId || 'user_' + now,
-        isOwner: !!isOwner,
-        deviceApproved: isPermanent,
-        createdAt: now,
-        expiresAt: isPermanent ? null : now + ACCOUNT_TTL_MS,
-        ip,
-      };
-      try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
-      } catch {
-        // Keep the current session usable if local persistence fails.
-      }
-      setUser(newUser);
-      Alert.alert('Access granted', isPermanent
-        ? (isOwner ? 'Owner Mode initialized on this installation.' : 'This device is permanently approved. You can create new usernames on it.')
-        : 'Temporary access granted for 24 hours.');
-    } else {
-      Alert.alert('Approval required', 'Request access from the System Owner.');
-    }
+  const approveDevice = async (fullName, about) => {
+    const profile = {
+      fullName: String(fullName || '').trim(),
+      about: String(about || '').trim(),
+      approvedAt: Date.now(),
+      deviceId: PublicRelayService.getPeerId(),
+      platform: Platform.OS,
+      device: Device.modelName || Device.modelId || 'Unknown device',
+    };
+    await AsyncStorage.setItem(DEVICE_PROFILE_KEY, JSON.stringify(profile));
+    await AsyncStorage.setItem(DEVICE_APPROVED_KEY, 'true');
+    setDeviceProfile(profile);
+    setDeviceApproved(true);
   };
 
-  const bootstrapOwner = async (userId, code) => {
-    if (!verifyOwnerCode(code)) {
-      Alert.alert('Invalid ownership code', 'The private ownership code is incorrect. Owner Mode was not activated.');
+  const saveAccountHistory = async (nextAccounts) => {
+    await AsyncStorage.setItem(ACCOUNT_HISTORY_KEY, JSON.stringify(nextAccounts));
+    setDeviceAccounts(nextAccounts);
+  };
+
+  const createAccount = async (fullName, about, requestedHandle, isOwner = false) => {
+    if (!deviceApproved && !isOwner) {
+      Alert.alert('Device approval required', 'This device must be approved before creating accounts.');
       return;
     }
-    await grantAccess(userId, true, false, true);
+    const handle = String(requestedHandle || fullName || 'user')
+      .trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24).toLowerCase();
+    if (!handle) {
+      Alert.alert('Choose a username', 'Enter a username containing letters, numbers or underscores.');
+      return;
+    }
+    const now = Date.now();
+    const account = {
+      id: handle,
+      handle: '@' + handle,
+      name: String(fullName || '').trim(),
+      about: String(about || '').trim(),
+      isOwner: !!isOwner,
+      createdAt: now,
+      deletedAt: null,
+    };
+    const history = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
+    const accounts = history ? JSON.parse(history) : [];
+    const updated = [account, ...accounts.filter((item) => item.id !== handle)];
+    await saveAccountHistory(updated);
+    const newUser = {
+      id: handle,
+      handle: '@' + handle,
+      name: account.name,
+      about: account.about,
+      isOwner: !!isOwner,
+      deviceApproved: true,
+      createdAt: now,
+      expiresAt: null,
+      ip,
+    };
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
+    setUser(newUser);
+    Alert.alert('Account created', 'Your account is ready on this approved device.');
+  };
+
+  const bootstrapOwner = async (fullName, code, about) => {
+    if (!verifyOwnerCode(code)) {
+      Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect. Owner Mode was not activated.');
+      return;
+    }
+    try {
+      await approveDevice(fullName, about);
+      const base = String(fullName || 'owner').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      await createAccount(fullName, about, base || 'owner', true);
+    } catch {
+      Alert.alert('Setup failed', 'The device profile could not be saved. Please try again.');
+    }
   };
 
   const approveIp = async (ipAddress) => {
@@ -273,11 +322,7 @@ export default function App() {
   };
 
   const logout = async () => {
-    try {
-      await AsyncStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     setUser(null);
   };
 
@@ -291,14 +336,14 @@ export default function App() {
 
   const onDeleteAccount = async () => {
     if (!user) return;
-    const softDeleted = { ...user, deleted: true };
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(softDeleted));
-    } catch {
-      // ignore
-    }
+    const deletedAt = Date.now();
+    const history = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
+    const accounts = history ? JSON.parse(history) : [];
+    const updated = accounts.map((item) => item.id === user.id ? { ...item, deletedAt } : item);
+    await saveAccountHistory(updated);
+    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     if (user.id && !deletedUsers.includes(user.id)) deletedUsers.push(user.id);
-    setUser(softDeleted);
+    setUser(null);
   };
 
   const onKillerSwitch = async () => {
@@ -322,6 +367,10 @@ export default function App() {
         approvedIps={approvedIps}
         ipRecords={ipRecords}
         deviceApproved={deviceApproved}
+        deviceProfile={deviceProfile}
+        deviceAccounts={deviceAccounts}
+        onDeviceApproved={approveDevice}
+        onCreateAccount={createAccount}
         bootstrapOwner={bootstrapOwner}
         grantAccess={grantAccess}
         approveIp={approveIp}
