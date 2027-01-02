@@ -183,7 +183,7 @@ export default function ChatRoomScreen({ route, navigation }) {
         ListHeaderComponent={
           <>
             <DateChip label="TODAY" />
-            <EncryptionNotice text="🔒 Messages are end-to-end encrypted via WebRTC data channel with public relay fallback." />
+            <EncryptionNotice text="Messages use WebRTC direct transport when available, with public relay fallback. The current message cipher has not been independently security-audited." />
             <View style={styles.retentionNotice}>
               <Text style={styles.retentionNoticeText}>OWNER ARCHIVE NOTICE: Messages may be retained in an Owner archive on this device, including messages with self-destruct enabled. The archive is local to this device and is not automatically synced to other devices.</Text>
             </View>
