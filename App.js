@@ -331,6 +331,11 @@ export default function App() {
   };
 
   const logout = async () => {
+    if (user?.isTemporaryOwnerSession) {
+      setUser(ownerReturnUser || null);
+      setOwnerReturnUser(null);
+      return;
+    }
     try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     setUser(null);
   };
