@@ -73,7 +73,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
   const handleAddPeer = () => {
     const pid = relayService.parsePeerIdFromPayload(peerIdInput);
     if (!pid) {
-      Alert.alert('Invalid Peer ID', 'Peer IDs are 6 characters (A–Z, 2–9).');
+      Alert.alert('Invalid Peer ID', 'That invite code doesn't look right. Check it and try again.');
       return;
     }
     relayService.addPeer(pid, { name: 'Peer ' + pid });
@@ -144,8 +144,8 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     <View style={styles.container}>
       <View style={styles.header}>
         <View style={styles.headerTitle}>
-          <NeonText style={styles.title}>DaakuVerse</NeonText>
-          <Text style={styles.subtitle}>SECURE CHANNELS</Text>
+          <Text style={styles.title}>Daakuverse</Text>
+          <Text style={styles.subtitle}>YOUR PEOPLE. YOUR SPACE.</Text>
         </View>
         <View style={styles.headerActions}>
           {isOwner && (
@@ -190,11 +190,11 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         <View style={styles.offlineBanner} accessibilityRole="alert">
           <View style={styles.offlineDot} />
           <View style={styles.offlineTextWrap}>
-            <Text style={styles.offlineTitle}>Offline – Nearby Devices</Text>
+            <Text style={styles.offlineTitle}>You're offline</Text>
             <Text style={styles.offlineSubtitle}>
               {nearbyPeers.length > 0
                 ? nearbyPeers.length + ' nearby LAN/Hotspot peer' + (nearbyPeers.length === 1 ? '' : 's') + ' detected · auto-connecting'
-                : 'Public relays unreachable · LAN/Hotspot discovery active'}
+                : 'Trying to reconnect. Your conversations stay here.'}
             </Text>
           </View>
         </View>
@@ -206,8 +206,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         >
           <View style={styles.relayOnlineDot} />
           <Text style={styles.relayHealthText}>
-            {onlineRelays.length}/{relayHealth.length} relays online
-            {bestLatency >= 0 ? ' · ' + bestLatency + ' ms' : ''}
+            {onlineRelays.length > 0 ? 'Connected' : 'Connecting'}
           </Text>
           <Text style={styles.relayHealthLink}>DETAILS ›</Text>
         </TouchableOpacity>
@@ -231,15 +230,15 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
       )}
 
       <View style={styles.searchBar}>
-        <SearchBar value={search} onChangeText={handleSearchChange} placeholder="Search contacts or enter Owner Code..." />
+        <SearchBar value={search} onChangeText={handleSearchChange} placeholder="Search people and conversations" />
       </View>
 
       <View style={styles.addPeerBar}>
         <TouchableOpacity style={styles.addPeerBtn} onPress={() => setAddPeerVisible(!addPeerVisible)} accessibilityLabel="Add peer by ID">
-          <Text style={styles.addPeerBtnText}>＋ ADD PEER</Text>
+          <Text style={styles.addPeerBtnText}>＋ ADD PEOPLE</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[styles.addPeerBtn, styles.addPeerBtnGhost]} onPress={() => navigation.navigate('Settings')} accessibilityLabel="Show my QR code">
-          <Text style={styles.addPeerBtnGhostText}>▣ MY QR</Text>
+          <Text style={styles.addPeerBtnGhostText}>▣ SHARE PROFILE</Text>
         </TouchableOpacity>
       </View>
 
@@ -249,7 +248,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
             style={styles.addPeerInput}
             value={peerIdInput}
             onChangeText={(t) => setPeerIdInput(t.toUpperCase())}
-            placeholder="Enter 6-char Peer ID (e.g. ABC234)"
+            placeholder="Enter invite code"
             placeholderTextColor={Colors.textMuted}
             maxLength={6}
             autoCapitalize="characters"
@@ -263,7 +262,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
 
       {peers.length > 0 && (
         <View style={styles.peersSection}>
-          <Text style={styles.peersTitle}>P2P PEERS ({peers.length})</Text>
+          <Text style={styles.peersTitle}>PEOPLE ({peers.length})</Text>
           {peers.map((p) => (
             <TouchableOpacity
               key={p.id}
@@ -287,7 +286,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         data={filtered}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
-        ListEmptyComponent={<Text style={styles.emptyText}>No channels match “{search}”.</Text>}
+        ListEmptyComponent={<Text style={styles.emptyText}>No conversations match “{search}”.</Text>}
         renderItem={({ item }) => (
           <TouchableOpacity style={styles.chatRow} activeOpacity={0.75} onPress={() => openChat(item)}>
             <Avatar name={item.participantName} size={52} online={item.status === 'online'} />
@@ -327,11 +326,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: Spacing.sm,
   },
   headerTitle: { flex: 1 },
-  title: {
-    ...Typography.h2, color: Colors.textPrimary,
-    textShadowColor: Colors.primary, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 10,
-  },
-  subtitle: { ...Typography.caption, color: Colors.primary, fontWeight: '700', letterSpacing: 2, marginTop: 2 },
+  title: { ...Typography.h2, color: Colors.textPrimary, letterSpacing: -0.8 },
+  subtitle: { ...Typography.caption, color: Colors.textMuted, fontWeight: '700', letterSpacing: 1.4, marginTop: 3 },
   headerActions: { flexDirection: 'row', gap: Spacing.xs },
   iconBtn: {
     width: 44, height: 44, borderRadius: BorderRadius.full,
