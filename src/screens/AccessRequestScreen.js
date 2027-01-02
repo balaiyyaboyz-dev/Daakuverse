@@ -164,14 +164,14 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
         </TouchableOpacity>
         {canBootstrapOwner && (
           <>
-          <Text style={[styles.label, { marginTop: Spacing.md }]}>PRIVATE OWNER CODE</Text>
+          <Text style={[styles.label, { marginTop: Spacing.md }]}>DAILY OWNER CODE</Text>
           <TextInput
             style={styles.input}
             value={ownerCode}
             onChangeText={setOwnerCode}
-            placeholder="Enter your private ownership code"
+            placeholder="Paste today's signed Owner Code"
             placeholderTextColor={Colors.textMuted}
-            autoCapitalize="characters"
+            autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry
           />
@@ -184,11 +184,11 @@ export default function AccessRequestScreen({ route, onApproved: onApprovedProp,
               }
               Alert.alert('Initialize first Owner?', 'This claims Owner Mode on this installation. Only use this on your intended first Owner device.', [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Initialize Owner', onPress: () => onBootstrapOwner?.(handle.trim().replace(/^@/, ''), ownerCode.trim().toUpperCase().replace(/[-\s]/g, '')) },
+                { text: 'Initialize Owner', onPress: () => onBootstrapOwner?.(handle.trim().replace(/^@/, ''), ownerCode.trim()) },
               ]);
             }}
           >
-            <Text style={styles.buttonText}>CLAIM OWNER MODE WITH CODE</Text>
+            <Text style={styles.buttonText}>VERIFY DAILY OWNER CODE</Text>
           </TouchableOpacity>
           </>
         )}
