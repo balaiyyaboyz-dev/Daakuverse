@@ -64,18 +64,31 @@ export default function AccessRequestScreen({
         if (!profile || event.requestId !== profile.id) return;
         if (event.targetPeerId && String(event.targetPeerId).toUpperCase() !== relayService.getPeerId()) return;
         if (event.approved) {
-          relayService.clearPendingAccessRequest(profile.id);
-          pendingRef.current = null;
-          setSubmitting(false);
-          setAwaitingApproval(false);
-          if (typeof onDeviceApproved === 'function') onDeviceApproved(profile.name, profile.about);
-          Alert.alert('Device approved', 'This device is now approved. You can create accounts whenever you like.');
+          setSubmitting(true);
+          relayService.clearPendingAccessRequest(profile.id).then((cleared) => {
+            if (!cleared) {
+              setSubmitting(false);
+              Alert.alert('Approval received', 'The device was approved, but the local request could not be cleared safely. Check device storage before continuing.');
+              return;
+            }
+            pendingRef.current = null;
+            setSubmitting(false);
+            setAwaitingApproval(false);
+            if (typeof onDeviceApproved === 'function') onDeviceApproved(profile.name, profile.about);
+            Alert.alert('Device approved', 'This device is now approved. You can create accounts whenever you like.');
+          });
         } else {
-          relayService.markPendingAccessRequestDeclined(profile.id);
-          setPendingStatus('declined');
-          setSubmitting(false);
-          setDeliveryNote('An Owner declined the previous request. Your request remains saved; you can send it again.');
-          Alert.alert('Request declined', 'Your request is still saved on this device. You can send it again at any time.');
+          setSubmitting(true);
+          relayService.markPendingAccessRequestDeclined(profile.id).then((saved) => {
+            setSubmitting(false);
+            if (!saved) {
+              Alert.alert('Request status not saved', 'The decline was authenticated, but the local status could not be saved. Your request remains stored.');
+              return;
+            }
+            setPendingStatus('declined');
+            setDeliveryNote('An Owner declined the previous request. Your request remains saved; you can send it again.');
+            Alert.alert('Request declined', 'Your request is still saved on this device. You can send it again at any time.');
+          });
         }
       }
       if (event?.type === 'pending_access_request_cleared') {
