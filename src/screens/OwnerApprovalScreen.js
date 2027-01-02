@@ -137,15 +137,14 @@ export default function OwnerApprovalScreen({
 
   const approve = async (item, permanent = true) => {
     try {
-      if (item.live && item.peerId) {
-        await relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
-        relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
-      } else {
-        relayService.addPeer(item.id.slice(0, 6).toUpperCase(), { name: item.name, status: 'relay' });
+      if (!item?.live || !item?.peerId || !item?.id) {
+        throw new Error('This is not a live, verifiable device request. No device was approved.');
       }
+      await relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
+      relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
       setRequests((prev) => prev.filter((r) => r.id !== item.id));
       setApprovedCount((count) => count + 1);
-      setLastAction('Signed approval sent for device #' + (item.peerId || item.id));
+      setLastAction('Signed approval sent for device #' + item.peerId);
     } catch (error) {
       Alert.alert('Approval not sent', error?.message || 'The Owner signature could not be created.');
     }
@@ -153,10 +152,13 @@ export default function OwnerApprovalScreen({
 
   const reject = async (item) => {
     try {
-      if (item.live && item.peerId) await relayService.sendAccessDecision(item.peerId, false, item.id);
+      if (!item?.live || !item?.peerId || !item?.id) {
+        throw new Error('This is not a live, verifiable device request. No rejection was sent.');
+      }
+      await relayService.sendAccessDecision(item.peerId, false, item.id);
       setRequests((prev) => prev.filter((r) => r.id !== item.id));
       setRejectedCount((count) => count + 1);
-      setLastAction('Signed rejection sent for device #' + (item.peerId || item.id));
+      setLastAction('Signed rejection sent for device #' + item.peerId);
     } catch (error) {
       Alert.alert('Rejection not sent', error?.message || 'The Owner signature could not be created.');
     }
