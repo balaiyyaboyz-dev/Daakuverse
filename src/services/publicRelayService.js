@@ -1379,7 +1379,10 @@ class PublicRelayService {
           : null
       );
       if (mediaDevices && typeof mediaDevices.getUserMedia === 'function') {
-        const stream = await mediaDevices.getUserMedia({ audio, video });
+        const stream = await mediaDevices.getUserMedia({
+          audio: audio ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
+          video: video ? { facingMode: 'user' } : false,
+        });
         const audioTracks = typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
         const videoTracks = typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks() : [];
         // Do not report a successful call setup if the native capture layer
@@ -1419,8 +1422,20 @@ class PublicRelayService {
     try {
       const senders = typeof pc.getSenders === 'function' ? pc.getSenders() : [];
       stream.getTracks().forEach((track) => {
-        const alreadyAdded = senders.some((sender) => sender.track?.id === track.id);
-        if (!alreadyAdded) pc.addTrack(track, stream);
+        const existingSender = senders.find((sender) =>
+          sender.track?.id === track.id ||
+          (sender.track?.kind === track.kind && sender.track.readyState === 'ended')
+        );
+        if (existingSender?.track?.id === track.id) return;
+        if (existingSender && typeof existingSender.replaceTrack === 'function') {
+          existingSender.replaceTrack(track).catch(() => {
+            // If a native sender cannot replace its ended track, add a fresh
+            // sender and let normal WebRTC renegotiation carry it.
+            pc.addTrack(track, stream);
+          });
+        } else {
+          pc.addTrack(track, stream);
+        }
       });
       if (pc.signalingState === 'have-remote-offer') this._answerRemoteOffer(peerId, pc);
       return true;
