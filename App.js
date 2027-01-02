@@ -382,7 +382,6 @@ export default function App() {
         onDeviceApproved={approveDevice}
         onCreateAccount={createAccount}
         bootstrapOwner={bootstrapOwner}
-        grantAccess={grantAccess}
         approveIp={approveIp}
         revokeIp={revokeIp}
         refreshTelemetry={collectTelemetry}
