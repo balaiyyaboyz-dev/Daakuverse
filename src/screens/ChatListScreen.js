@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
-import { NeonText, Avatar, UnreadBadge, SearchBar, StoryRing, TabBar } from '../components';
+import { NeonText, Avatar, SearchBar, StoryRing, TabBar } from '../components';
 import relayService from '../services/publicRelayService';
 import { notifyIncomingCall } from '../services/callNotificationService';
 import { verifyOwnerCode } from '../security/ownerCode';
@@ -157,7 +157,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
           <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('AnonymousChat')} accessibilityLabel="Anonymous hubs">
             <Text style={styles.iconText}>◎</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Call', { contactName: filtered[0]?.participantName || 'Unknown' })} accessibilityLabel="Call">
+          <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Call', { contactName: filtered[0]?.name || 'Unknown' })} accessibilityLabel="Call">
             <Text style={styles.iconText}>☎</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Settings')} accessibilityLabel="Settings">
@@ -261,27 +261,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         </View>
       )}
 
-      {peers.length > 0 && (
-        <View style={styles.peersSection}>
-          <Text style={styles.peersTitle}>PEOPLE ({peers.length})</Text>
-          {peers.map((p) => (
-            <TouchableOpacity
-              key={p.id}
-              style={styles.peerRow}
-              activeOpacity={0.7}
-              onPress={() => openPeerChat(p)}
-            >
-              <View style={[styles.statusDot, { backgroundColor: peerStatusColor(p.status) }]} />
-              <Text style={styles.peerName} numberOfLines={1}>{p.name || p.id}</Text>
-              <Text style={styles.peerId}>#{p.id}</Text>
-              <View style={[styles.peerBadge, { borderColor: peerStatusColor(p.status) }]}>
-                <Text style={[styles.peerStatus, { color: peerStatusColor(p.status) }]}>{(p.status || 'unknown').toUpperCase()}</Text>
-              </View>
-              <Text style={styles.peerChatLink}>CHAT ›</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+
 
       <FlatList
         data={filtered}
