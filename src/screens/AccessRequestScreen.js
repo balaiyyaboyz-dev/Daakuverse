@@ -51,8 +51,13 @@ export default function AccessRequestScreen({
     const unsubscribe = relayService.subscribe((event) => {
       if (event?.type === 'identity_updated') setPeerId(relayService.getPeerId());
       if (event?.type === 'pending_access_request_updated') {
-        setPendingStatus(event.request?.status || 'pending');
-        setDeliveryNote('An Owner declined the previous request. Your request remains saved; you can send it again.');
+        const status = event.request?.status || 'pending';
+        setPendingStatus(status);
+        setDeliveryNote(status === 'not_sent'
+          ? 'Your request is saved on this device but has not reached the Owner. Reconnect and send it again.'
+          : status === 'declined'
+            ? 'An Owner declined the previous request. Your request remains saved; you can send it again.'
+            : 'Your pseudonymous request was sent. The Owner can see your device ID, but not your name or introduction.');
       }
       if (event?.type === 'access_decision') {
         const profile = pendingRef.current;
@@ -104,11 +109,11 @@ export default function AccessRequestScreen({
       });
       const savedRequest = relayService.getPendingAccessRequest();
       pendingRef.current = savedRequest;
-      setPendingStatus('pending');
+      setPendingStatus(savedRequest?.status || 'pending');
       setAwaitingApproval(true);
       setDeliveryNote(result?.sent
-        ? 'Your device details have been sent for Owner review.'
-        : 'Your request is safely saved and queued until a connection is available.');
+        ? 'Your pseudonymous request was sent. The Owner can see your device ID, but not your name or introduction.'
+        : 'Your request is saved on this device but was not delivered. Reconnect and tap SEND REQUEST AGAIN.');
     } catch {
       setDeliveryNote('The request could not be saved. Check available device storage and try again.');
       setAwaitingApproval(!!relayService.getPendingAccessRequest());
