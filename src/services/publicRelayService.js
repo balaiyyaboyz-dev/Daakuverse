@@ -1654,12 +1654,40 @@ class PublicRelayService {
     return call;
   }
 
+  _cleanupCallPeer(peerId) {
+    const id = String(peerId || '').trim().toUpperCase();
+    if (!id) return;
+
+    const entry = this.peerConnections[id];
+    const connectionState = entry?.pc?.connectionState;
+    const keepChatChannel = entry?.dc?.readyState === 'open' &&
+      connectionState !== 'failed' && connectionState !== 'closed';
+
+    // Calls share peer connections with direct chat. Preserve a healthy,
+    // already-open data channel; discard incomplete call-only connections so
+    // a later incoming offer can start from a clean signaling state.
+    if (entry && !keepChatChannel) {
+      try { entry.dc?.close(); } catch { /* ignore */ }
+      try { entry.pc?.close(); } catch { /* ignore */ }
+      delete this.peerConnections[id];
+      delete this.pendingIceCandidates[id];
+      this.transportModes[id] = 'relay';
+      this.notifyListeners({ type: 'transport', peerId: id, transport: 'relay' });
+    }
+
+    if (this.remoteMediaStreams[id]) {
+      delete this.remoteMediaStreams[id];
+      this.notifyListeners({ type: 'remote_stream', peerId: id, stream: null });
+    }
+  }
+
   declineCall(callId, peerId) {
     if (callId && this.activeCalls[callId]) {
       delete this.activeCalls[callId];
     }
     this.incomingCall = null;
     this.stopMediaStream();
+    this._cleanupCallPeer(peerId);
     this.broadcastToRelays({
       t: 'call',
       a: 'decline',
@@ -1677,6 +1705,7 @@ class PublicRelayService {
     }
     this.incomingCall = null;
     this.stopMediaStream();
+    this._cleanupCallPeer(peerId);
     this.broadcastToRelays({
       t: 'call',
       a: 'end',
@@ -1961,6 +1990,8 @@ class PublicRelayService {
       if (this.incomingCall && this.incomingCall.id === msg.callId) {
         this.incomingCall = null;
       }
+      this.stopMediaStream();
+      this._cleanupCallPeer(msg.from);
     } else if (msg.action === 'accept' && msg.callId && this.activeCalls[msg.callId]) {
       this.activeCalls[msg.callId].state = 'connected';
     }
