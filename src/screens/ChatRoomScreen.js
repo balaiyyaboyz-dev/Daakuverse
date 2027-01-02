@@ -184,6 +184,9 @@ export default function ChatRoomScreen({ route, navigation }) {
           <>
             <DateChip label="TODAY" />
             <EncryptionNotice text="🔒 Messages are end-to-end encrypted via WebRTC data channel with public relay fallback." />
+            <View style={styles.retentionNotice}>
+              <Text style={styles.retentionNoticeText}>OWNER ARCHIVE NOTICE: Messages may be retained in an Owner archive on this device, including messages with self-destruct enabled. The archive is local to this device and is not automatically synced to other devices.</Text>
+            </View>
           </>
         }
         ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hello securely.</Text>}
