@@ -142,7 +142,7 @@ export default function AccessRequestScreen({
                 </TouchableOpacity>
               )}
               <Text style={styles.footer}>Device approval is permanent on this installation unless revoked or app data is cleared. User accounts remain separate and can be deleted at any time.</Text>
-              <Text style={styles.footer}>Your name and introduction will be visible to the Owner reviewing the device request.</Text>
+              <Text style={styles.footer}>Your real name, introduction, device type and network IP are shared with the Owner reviewing this request.</Text>
             </>
           )}
           <Text style={styles.ipText}>Device identity: {peerId} · {ip || 'network details unavailable'}</Text>
