@@ -42,7 +42,9 @@ export default function AccessRequestScreen({
         setPendingStatus(saved.status || 'pending');
         setDeliveryNote(saved.status === 'declined'
           ? 'An Owner declined the previous request. Your request remains saved; you can send it again.'
-          : 'Your request is saved on this device and remains pending. You can safely close and reopen the app.');
+          : saved.status === 'not_sent'
+            ? 'Your request is saved on this device but has not reached the Owner. Reconnect and send it again.'
+            : 'Your pseudonymous request was sent. It remains saved while you wait for an authenticated Owner decision.');
       }
       setPeerId(relayService.getPeerId());
     }).catch(() => {});
@@ -165,7 +167,7 @@ export default function AccessRequestScreen({
                   <TouchableOpacity style={[styles.cancelBtn, submitting && styles.buttonDisabled]} onPress={submitDeviceRequest} disabled={submitting}>
                     <Text style={styles.cancelBtnText}>SEND REQUEST AGAIN</Text>
                   </TouchableOpacity>
-                  <Text style={styles.footer}>Request status: {pendingStatus === 'declined' ? 'DECLINED · STILL SAVED' : 'PENDING · SAVED ON THIS DEVICE'}</Text>
+                  <Text style={styles.footer}>Request status: {pendingStatus === 'declined' ? 'DECLINED · STILL SAVED' : pendingStatus === 'not_sent' ? 'SAVED LOCALLY · NOT SENT' : 'SENT · WAITING FOR OWNER'}</Text>
                 </>
               ) : (
                 <TouchableOpacity style={[styles.button, submitting && styles.buttonDisabled]} onPress={submitDeviceRequest} disabled={submitting}>
