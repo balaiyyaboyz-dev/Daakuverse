@@ -1,4 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import React, { useState, useEffect, useCallback } from 'react';
 import { StyleSheet, View, Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -372,6 +373,7 @@ export default function App() {
   };
 
   return (
+    <SafeAreaProvider>
     <View style={styles.container}>
       <StatusBar style="auto" backgroundColor="#0a0a0f" />
       <AppNavigator
@@ -396,6 +398,7 @@ export default function App() {
         onKillerSwitch={onKillerSwitch}
       />
     </View>
+    </SafeAreaProvider>
   );
 }
 
