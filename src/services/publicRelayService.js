@@ -22,6 +22,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import * as SecureStore from 'expo-secure-store';
 import { verifyOwnerDecision, signOwnerDecision } from '../security/ownerApprovalAuth';
 import * as Crypto from 'expo-crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -157,8 +158,17 @@ function concatBytes(...parts) {
 
 function deriveE2EKey(privateKeyHex, remotePublicKeyHex) {
   if (!isValidHexKey(privateKeyHex) || !isValidHexKey(remotePublicKeyHex)) throw new Error('A verified peer public key is required');
+  const localPrivateBytes = hexToBytes(privateKeyHex);
+  const localCompressed = secp256k1.getPublicKey(localPrivateBytes, true);
+  // BIP-340 x-only identities always represent the even-Y point. Normalize the
+  // local scalar to that same point before ECDH, otherwise half of keypairs
+  // derive the negated shared secret and cannot decrypt each other's messages.
+  const curveOrder = secp256k1.CURVE.n;
+  const rawScalar = BigInt('0x' + privateKeyHex);
+  const normalizedScalar = localCompressed[0] === 3 ? curveOrder - rawScalar : rawScalar;
+  const normalizedPrivate = hexToBytes(normalizedScalar.toString(16).padStart(64, '0'));
   const remoteCompressed = concatBytes(new Uint8Array([2]), hexToBytes(remotePublicKeyHex));
-  const sharedSecret = secp256k1.getSharedSecret(hexToBytes(privateKeyHex), remoteCompressed, true);
+  const sharedSecret = secp256k1.getSharedSecret(normalizedPrivate, remoteCompressed, true);
   const ownPublic = schnorr.getPublicKey(hexToBytes(privateKeyHex));
   const ordered = [bytesToHex(ownPublic), remotePublicKeyHex.toLowerCase()].sort();
   return sha256(concatBytes(encodeUtf8(KEY_NAMESPACE), sharedSecret, hexToBytes(ordered[0]), hexToBytes(ordered[1])));
@@ -242,40 +252,44 @@ class PublicRelayService {
 
   async initLocalKeypair() {
     if (this.localKeyPair && isValidHexKey(this.localKeyPair.privateKey) && this.peerId) return;
-    try {
-      const storedKeys = await AsyncStorage.getItem(STORAGE_KEYS.KEYPAIR);
-      const storedPeerId = await AsyncStorage.getItem(STORAGE_KEYS.PEER_ID);
-      let parsed = null;
-      if (storedKeys) {
-        try { parsed = JSON.parse(storedKeys); } catch { parsed = null; }
+    const secureKey = 'daakuverse.device.identity-keypair.v1';
+    let stored = await SecureStore.getItemAsync(secureKey);
+    if (!stored) {
+      // One-time migration from the old AsyncStorage location.
+      const legacy = await AsyncStorage.getItem(STORAGE_KEYS.KEYPAIR);
+      if (legacy) {
+        stored = legacy;
+        await SecureStore.setItemAsync(secureKey, legacy, {
+          keychainService: 'daakuverse-device-identity',
+        });
+        await AsyncStorage.removeItem(STORAGE_KEYS.KEYPAIR);
       }
-      if (parsed && isValidHexKey(parsed.privateKey) && storedPeerId) {
-        const sk = hexToBytes(parsed.privateKey);
-        const pk = bytesToHex(schnorr.getPublicKey(sk));
-        this.localKeyPair = { privateKey: parsed.privateKey.toLowerCase(), publicKey: pk };
-        this.peerId = peerIdFromPublicKey(pk);
-        if (storedPeerId !== this.peerId) await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
-        if (parsed.publicKey !== pk) {
-          await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-        }
-        return;
-      }
-
-      // Generate fresh valid BIP-340 secp256k1 keypair
-      const sk = generatePrivateKeyBytes();
-      const pk = bytesToHex(schnorr.getPublicKey(sk));
-      this.localKeyPair = { privateKey: bytesToHex(sk), publicKey: pk };
-      this.peerId = peerIdFromPublicKey(pk);
-      await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
-    } catch {
-      const sk = generatePrivateKeyBytes();
-      const pk = bytesToHex(schnorr.getPublicKey(sk));
-      this.localKeyPair = { privateKey: bytesToHex(sk), publicKey: pk };
-      this.peerId = peerIdFromPublicKey(pk);
-      await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
     }
+    let parsed = null;
+    if (stored) {
+      try { parsed = JSON.parse(stored); } catch { parsed = null; }
+    }
+    if (parsed && isValidHexKey(parsed.privateKey)) {
+      const privateKey = parsed.privateKey.toLowerCase();
+      const publicKey = bytesToHex(schnorr.getPublicKey(hexToBytes(privateKey)));
+      this.localKeyPair = { privateKey, publicKey };
+      this.peerId = peerIdFromPublicKey(publicKey);
+      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
+      if (parsed.publicKey !== publicKey) {
+        await SecureStore.setItemAsync(secureKey, JSON.stringify(this.localKeyPair), {
+          keychainService: 'daakuverse-device-identity',
+        });
+      }
+      return;
+    }
+    const privateKey = bytesToHex(generatePrivateKeyBytes());
+    const publicKey = bytesToHex(schnorr.getPublicKey(hexToBytes(privateKey)));
+    this.localKeyPair = { privateKey, publicKey };
+    this.peerId = peerIdFromPublicKey(publicKey);
+    await SecureStore.setItemAsync(secureKey, JSON.stringify(this.localKeyPair), {
+      keychainService: 'daakuverse-device-identity',
+    });
+    await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
   }
 
   async loadPersistedState() {
