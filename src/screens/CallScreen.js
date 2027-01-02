@@ -1,10 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView, Alert, PermissionsAndroid, Platform } from 'react-native';
 import { RTCView } from '@stream-io/react-native-webrtc';
 import InCallManager from 'react-native-incall-manager';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, EncryptedBadge } from '../components';
 import relayService from '../services/publicRelayService';
+
+async function requestBluetoothAudioPermission() {
+  if (Platform.OS !== 'android' || Number(Platform.Version) < 31 ||
+      !PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT) return true;
+  try {
+    const result = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+      {
+        title: 'Bluetooth audio permission',
+        message: 'Daakuverse uses Bluetooth to route call audio to your connected headset.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Not now',
+      }
+    );
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
 
 function formatDuration(totalSeconds) {
   const m = Math.floor(totalSeconds / 60);
@@ -84,6 +103,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         return;
       }
       streamRef.current = stream;
+      await requestBluetoothAudioPermission();
       try {
         InCallManager.start({ media: isVideo ? 'video' : 'audio' });
         InCallManager.setForceSpeakerphoneOn(isVideo);
@@ -207,6 +227,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         return;
       }
       streamRef.current = stream;
+      await requestBluetoothAudioPermission();
       try {
         InCallManager.start({ media: (call.mode === 'video' || isVideo) ? 'video' : 'audio' });
         InCallManager.setForceSpeakerphoneOn((call.mode === 'video' || isVideo));
