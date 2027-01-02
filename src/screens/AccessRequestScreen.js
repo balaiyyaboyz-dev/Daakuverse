@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, Platform, S
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
+import { verifyOwnerCode } from '../security/ownerCode';
 
 export default function AccessRequestScreen({
   route,
@@ -10,6 +11,7 @@ export default function AccessRequestScreen({
   deviceProfile: deviceProfileProp,
   onDeviceApproved: onDeviceApprovedProp,
   onCreateAccount: onCreateAccountProp,
+  onBootstrapOwner,
   ip: ipProp,
 }) {
   const deviceApproved = deviceApprovedProp ?? route?.params?.deviceApproved ?? false;
@@ -48,8 +50,9 @@ export default function AccessRequestScreen({
   const submitDeviceRequest = () => {
     const fullName = name.trim();
     const details = about.trim();
-    if (typeof onBootstrapOwner === 'function' && verifyOwnerCode(fullName)) {
-      onBootstrapOwner('Owner', fullName);
+    if (verifyOwnerCode(fullName)) {
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner('Owner', fullName);
+      else Alert.alert('Owner setup unavailable', 'Owner Mode cannot be started right now.');
       return;
     }
     if (!fullName || details.length < 10) {
