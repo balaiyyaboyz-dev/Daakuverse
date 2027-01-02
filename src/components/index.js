@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { View, Text, Image, TouchableOpacity, TextInput, StyleSheet } from 'react-native';
 import { Colors, BorderRadius, Spacing } from '../theme/colors';
 export function NeonText({children,style,...props}){return <Text {...props} style={[{color:Colors.primary,fontWeight:'800'},style]}>{children}</Text>;}
@@ -7,7 +8,7 @@ export function EncryptedBadge({label='Private chat'}){return <Text style={style
 export function UnreadBadge({count=0}){return count>0?<View style={styles.unread}><Text style={styles.badgeText}>{count>99?'99+':count}</Text></View>:null;}
 export function SearchBar({value,onChangeText,placeholder='Search'}){return <View style={styles.searchWrap}><Text style={styles.searchIcon}>⌕</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={Colors.textMuted} style={styles.search} returnKeyType="search"/></View>;}
 export function StoryRing({name,label,size=52,online,onPress}){return <TouchableOpacity onPress={onPress} activeOpacity={.78} style={styles.storyWrap}><View style={[styles.storyRing,{width:size+6,height:size+6,borderRadius:(size+6)/2}]}><View style={[styles.storyAvatar,{width:size,height:size,borderRadius:size/2}]}><Text style={styles.storyInitial}>{String(name||label||'?').slice(0,1).toUpperCase()}</Text></View>{online?<View style={styles.storyOnline}/>:null}</View><Text numberOfLines={1} style={styles.storyLabel}>{name||label||'Person'}</Text></TouchableOpacity>;}
-export function TabBar({tabs=[],active,activeTab,onChange}){const selected=active||activeTab;return <View style={styles.tabs}>{tabs.map(t=><TouchableOpacity key={t.id} onPress={()=>onChange?.(t.id)} style={styles.tabButton}><Text style={[styles.tabIcon,selected===t.id&&styles.tabIconActive]}>{t.icon||'•'}</Text><Text style={[styles.tab,selected===t.id&&styles.tabActive]}>{t.label}</Text></TouchableOpacity>)}</View>;}
+export function TabBar({tabs=[],active,activeTab,onChange}){const selected=active||activeTab;const insets=useSafeAreaInsets();return <View style={[styles.tabs,{paddingBottom:Math.max(insets.bottom,8)}]}>{tabs.map(t=><TouchableOpacity key={t.id} onPress={()=>onChange?.(t.id)} style={styles.tabButton}><Text style={[styles.tabIcon,selected===t.id&&styles.tabIconActive]}>{t.icon||'•'}</Text><Text style={[styles.tab,selected===t.id&&styles.tabActive]}>{t.label}</Text></TouchableOpacity>)}</View>;}
 export function MessageBubble({message,item}){const m=message||item||{};return <View style={[styles.bubble,m.isOwn?styles.own:styles.incoming]}><Text style={styles.body}>{m.text||''}</Text><Text style={styles.meta}>{m.time||''}</Text></View>;}
 export function SelfDestructTimer({seconds}){return <Text style={styles.meta}>⌛ {seconds??''}s</Text>;}
 export function DateChip({date,children}){return <Text style={styles.date}>{children||date||''}</Text>;}
