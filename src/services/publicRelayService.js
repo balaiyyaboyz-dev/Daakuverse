@@ -202,6 +202,9 @@ class PublicRelayService {
     this.remoteMediaStreams = {}; // peerId -> remote WebRTC MediaStream
     this.pendingIceCandidates = {}; // peerId -> candidates received before remote SDP is ready
     this.accessRequests = [];     // real remote access requests received over Nostr
+    this.pendingAccessRequest = null; // durable local device-approval request
+    this.blockedPeers = {}; // peerId -> { blockedAt, name }
+    this.safetyReports = []; // local reports awaiting a configured Owner review channel
 
     // Smart single-relay failover & data savings
     this.pendingAcks = new Map(); // eventId -> { event, tried, timer, resolve, sentAt, relayUrl }
@@ -276,6 +279,9 @@ class PublicRelayService {
         this.ownerArchive = parsed.ownerArchive || {};
         this.lobbyPosts = parsed.lobbyPosts || [];
         this.outboxQueue = Array.isArray(parsed.outboxQueue) ? parsed.outboxQueue.slice(-MAX_OUTBOX) : [];
+        this.pendingAccessRequest = parsed.pendingAccessRequest || null;
+        this.blockedPeers = parsed.blockedPeers && typeof parsed.blockedPeers === 'object' ? parsed.blockedPeers : {};
+        this.safetyReports = Array.isArray(parsed.safetyReports) ? parsed.safetyReports.slice(-200) : [];
       }
     } catch {
       // ignore corrupt state
@@ -290,6 +296,9 @@ class PublicRelayService {
         ownerArchive: this.ownerArchive,
         lobbyPosts: this.lobbyPosts,
         outboxQueue: this.outboxQueue.slice(-MAX_OUTBOX),
+        pendingAccessRequest: this.pendingAccessRequest,
+        blockedPeers: this.blockedPeers,
+        safetyReports: this.safetyReports.slice(-200),
       }));
     } catch {
       // silent
@@ -1039,6 +1048,7 @@ class PublicRelayService {
   sendDirectMessage(chatId, text, senderName, options = {}) {
     if (!this.localKeyPair) throw new Error('Keypair not initialized');
     const targetPeerId = String(options.peerId || chatId).toUpperCase();
+    if (this.isPeerBlocked(targetPeerId)) throw new Error('This contact is blocked');
     const scope = directKeyScope(this.peerId, targetPeerId, chatId);
     const sharedKey = deriveSharedKey(scope);
     const encrypted = encryptCompact(text, sharedKey);
@@ -1095,7 +1105,7 @@ class PublicRelayService {
 
   handleIncomingP2PMessage(msg) {
     try {
-      if (!msg || msg.from === this.peerId) return;
+      if (!msg || msg.from === this.peerId || this.isPeerBlocked(msg.from)) return;
       const senderPeerId = String(msg.from || '').toUpperCase().slice(0, 6);
       const targetPeerId = String(msg.to || this.peerId || '').toUpperCase();
       const scope = directKeyScope(senderPeerId, targetPeerId, msg.chatId);
@@ -1423,8 +1433,12 @@ class PublicRelayService {
       device: device || null,
       joinedAt: Date.now(),
       live: true,
+      status: 'pending',
     };
-    this.accessRequests = [req, ...this.accessRequests.filter((r) => r.peerId !== req.peerId)];
+    // Keep the request locally until the device is approved. Re-requesting
+    // refreshes the request ID but never clears the pending state.
+    this.pendingAccessRequest = req;
+    this.persistState();
     this.notifyListeners({ type: 'access_request', request: req });
 
     const payload = {
@@ -1440,6 +1454,73 @@ class PublicRelayService {
     };
     const sent = this.broadcastToRelays(payload, { topic: OWNER_CHANNEL_TOPIC, fanout: true });
     return { id: rid, sent, onlineCount: this.relayConnections.length };
+  }
+
+  getPendingAccessRequest() {
+    return this.pendingAccessRequest ? { ...this.pendingAccessRequest } : null;
+  }
+
+  clearPendingAccessRequest(requestId) {
+    if (!this.pendingAccessRequest) return false;
+    if (requestId && this.pendingAccessRequest.id !== requestId) return false;
+    this.pendingAccessRequest = null;
+    this.persistState();
+    this.notifyListeners({ type: 'pending_access_request_cleared' });
+    return true;
+  }
+
+  markPendingAccessRequestDeclined(requestId) {
+    if (!this.pendingAccessRequest || this.pendingAccessRequest.id !== requestId) return false;
+    this.pendingAccessRequest = { ...this.pendingAccessRequest, status: 'declined', declinedAt: Date.now() };
+    this.persistState();
+    this.notifyListeners({ type: 'pending_access_request_updated', request: this.getPendingAccessRequest() });
+    return true;
+  }
+
+  blockPeer(peerId, name = '') {
+    const id = String(peerId || '').trim().toUpperCase();
+    if (!id) return false;
+    this.blockedPeers[id] = { blockedAt: Date.now(), name: String(name || id) };
+    this.persistState();
+    this.notifyListeners({ type: 'blocked_peers_updated', peerId: id, blocked: true });
+    return true;
+  }
+
+  unblockPeer(peerId) {
+    const id = String(peerId || '').trim().toUpperCase();
+    if (!id || !this.blockedPeers[id]) return false;
+    delete this.blockedPeers[id];
+    this.persistState();
+    this.notifyListeners({ type: 'blocked_peers_updated', peerId: id, blocked: false });
+    return true;
+  }
+
+  isPeerBlocked(peerId) {
+    const id = String(peerId || '').trim().toUpperCase();
+    return !!id && !!this.blockedPeers[id];
+  }
+
+  getBlockedPeers() {
+    return Object.entries(this.blockedPeers).map(([id, data]) => ({ id, ...data }));
+  }
+
+  submitSafetyReport(details, metadata = {}) {
+    const report = {
+      id: 'report_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      details: String(details || '').trim(),
+      createdAt: Date.now(),
+      status: 'saved_on_device',
+      metadata,
+    };
+    if (!report.details) return null;
+    this.safetyReports = [report, ...this.safetyReports].slice(0, 200);
+    this.persistState();
+    this.notifyListeners({ type: 'safety_report_saved', report });
+    return report;
+  }
+
+  getSafetyReports() {
+    return this.safetyReports.slice();
   }
 
   sendAccessDecision(targetPeerId, approved, requestId = null, permanent = true) {
