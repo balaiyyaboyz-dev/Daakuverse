@@ -9,6 +9,9 @@ import AnonymousChatScreen from '../screens/AnonymousChatScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import CallScreen from '../screens/CallScreen';
+import HomeScreen from '../screens/HomeScreen';
+import DiscoverScreen from '../screens/DiscoverScreen';
+import CreatePostScreen from '../screens/CreatePostScreen';
 
 const Stack = createStackNavigator();
 
@@ -25,6 +28,9 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
             <Stack.Screen name="OwnerApproval">
               {(props) => <OwnerApprovalScreen {...props} onAccessGranted={grantAccess} deviceAccounts={deviceAccounts} deviceProfile={deviceProfile} onKillerSwitch={onKillerSwitch} ip={ip} ipApproved={ipApproved} approvedIps={approvedIps} approveIp={approveIp} revokeIp={revokeIp} refreshTelemetry={refreshTelemetry} ipRecords={ipRecords} />}
             </Stack.Screen>
+            <Stack.Screen name="HomeFeed">{(props) => <HomeScreen {...props} {...shared} />}</Stack.Screen>
+            <Stack.Screen name="Discover">{(props) => <DiscoverScreen {...props} {...shared} />}</Stack.Screen>
+            <Stack.Screen name="CreatePost" component={CreatePostScreen} />
             <Stack.Screen name="ChatList">
               {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
             </Stack.Screen>
@@ -42,6 +48,9 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
           </>
         ) : (
           <>
+            <Stack.Screen name="HomeFeed">{(props) => <HomeScreen {...props} {...shared} />}</Stack.Screen>
+            <Stack.Screen name="Discover">{(props) => <DiscoverScreen {...props} {...shared} />}</Stack.Screen>
+            <Stack.Screen name="CreatePost" component={CreatePostScreen} />
             <Stack.Screen name="ChatList">
               {(props) => <ChatListScreen {...props} {...shared} expiresAt={user?.expiresAt} onLogout={logout} onBootstrapOwner={bootstrapOwner} />}
             </Stack.Screen>
