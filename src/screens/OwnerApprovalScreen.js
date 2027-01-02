@@ -5,7 +5,6 @@ import {
 } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
 import { GlassCard, NeonText, Avatar } from '../components';
-import { pendingRequests } from '../data/mock';
 import relayService from '../services/publicRelayService';
 
 const TABS = [
@@ -50,6 +49,7 @@ export default function OwnerApprovalScreen({
   refreshTelemetry: refreshTelemetryProp,
   ipRecords: ipRecordsProp,
   deviceAccounts: deviceAccountsProp,
+  deviceProfile: deviceProfileProp,
 }) {
   const onAccessGranted = onAccessGrantedProp ?? route?.params?.onAccessGranted;
   const onKillerSwitch = onKillerSwitchProp ?? route?.params?.onKillerSwitch;
@@ -68,10 +68,11 @@ export default function OwnerApprovalScreen({
   );
 
   const deviceAccounts = useMemo(() => deviceAccountsProp ?? route?.params?.deviceAccounts ?? [], [deviceAccountsProp, route?.params?.deviceAccounts]);
+  const deviceProfile = deviceProfileProp ?? route?.params?.deviceProfile ?? null;
   const [activeTab, setActiveTab] = useState('requests');
   const [requests, setRequests] = useState(() => {
     const live = relayService.getAccessRequests();
-    return [...live, ...pendingRequests];
+    return live;
   });
   const [approvedCount, setApprovedCount] = useState(0);
   const [rejectedCount, setRejectedCount] = useState(0);
