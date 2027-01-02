@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
 import { GlassCard, NeonText, Avatar } from '../components';
-import { pendingRequests, chats } from '../data/mock';
+import { pendingRequests } from '../data/mock';
 import relayService from '../services/publicRelayService';
 
 const TABS = [
@@ -74,16 +74,22 @@ export default function OwnerApprovalScreen({
   const [rejectedCount, setRejectedCount] = useState(0);
   const [lastAction, setLastAction] = useState('');
   const [ipQuery, setIpQuery] = useState('');
-  const [selectedChatId, setSelectedChatId] = useState(chats[0]?.id || null);
+  const [ownerChats, setOwnerChats] = useState(() => relayService.getOwnerArchiveChats());
+  const [selectedChatId, setSelectedChatId] = useState(() => relayService.getOwnerArchiveChats()[0]?.id || null);
   const [selectedIp, setSelectedIp] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [relayHealth, setRelayHealth] = useState(() => relayService.getRelayHealth());
 
   useEffect(() => {
-    const refresh = () => setRelayHealth(relayService.getRelayHealth());
+    const refresh = () => {
+      setRelayHealth(relayService.getRelayHealth());
+      const archivedChats = relayService.getOwnerArchiveChats();
+      setOwnerChats(archivedChats);
+      setSelectedChatId((current) => current || archivedChats[0]?.id || null);
+    };
     const unsubscribe = relayService.subscribe((event) => {
       if (!event) return;
-      if (event.type === 'relay_health' || event.type === 'lan_discovery') {
+      if (event.type === 'owner_archive_updated' || event.type === 'message_removed' || event.type === 'message_expired' || event.type === 'relay_health' || event.type === 'lan_discovery') {
         refresh();
       } else if (event.type === 'access_request' && event.request) {
         const req = event.request;
@@ -185,7 +191,7 @@ export default function OwnerApprovalScreen({
 
   const onlineRelays = relayHealth.filter((r) => r.status === 'online').length;
   const locatedCount = ipRecords.filter((r) => !!r.geo).length;
-  const selectedChat = chats.find((c) => c.id === selectedChatId);
+  const selectedChat = ownerChats.find((c) => c.id === selectedChatId);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -489,9 +495,10 @@ export default function OwnerApprovalScreen({
 
       {activeTab === 'logs' && (
         <ScrollView contentContainerStyle={styles.listPad}>
-          <Text style={styles.sectionHeader}>CLASSIFIED CHANNELS</Text>
+          <Text style={styles.sectionHeader}>RETAINED OWNER ARCHIVE · THIS DEVICE</Text>
+          <Text style={styles.emptySub}>Messages archived on this device remain here after self-destruct. This archive is local and does not automatically collect messages from other devices.</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.channelChips}>
-            {chats.map((c) => {
+            {ownerChats.map((c) => {
               const active = selectedChatId === c.id;
               return (
                 <TouchableOpacity
@@ -506,6 +513,13 @@ export default function OwnerApprovalScreen({
               );
             })}
           </ScrollView>
+          {ownerChats.length === 0 && (
+            <View style={styles.empty}>
+              <Text style={styles.emptyIcon}>▤</Text>
+              <NeonText style={styles.emptyText}>NO ARCHIVED MESSAGES</NeonText>
+              <Text style={styles.emptySub}>Messages sent or received on this device will appear here.</Text>
+            </View>
+          )}
           {selectedChat && (
             <View style={styles.logCard}>
               <Text style={styles.logHeader}>{selectedChat.participantName} · {selectedChat.participantHandle}</Text>
