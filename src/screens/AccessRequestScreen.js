@@ -1,181 +1,139 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, Platform, ScrollView } from 'react-native';
-import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
+import { Colors, Spacing, BorderRadius } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
 import { verifyOwnerCode } from '../security/ownerCode';
 
-function trimmedDetailsValid(name, handle) { return !!(String(name || '').trim() && String(handle || '').trim()); }
-
-export default function AccessRequestScreen({ route, onApproved: onApprovedProp, ip: ipProp, ipApproved: ipApprovedProp, deviceApproved: deviceApprovedProp, canBootstrapOwner: canBootstrapOwnerProp, onBootstrapOwner: onBootstrapOwnerProp }) {
-  const onApproved = onApprovedProp ?? route?.params?.onApproved;
-  const ip = ipProp ?? route?.params?.ip;
-  const ipApproved = ipApprovedProp ?? route?.params?.ipApproved;
+export default function AccessRequestScreen({
+  route,
+  deviceApproved: deviceApprovedProp,
+  onDeviceApproved: onDeviceApprovedProp,
+  onCreateAccount: onCreateAccountProp,
+  onBootstrapOwner: onBootstrapOwnerProp,
+  ip: ipProp,
+}) {
   const deviceApproved = deviceApprovedProp ?? route?.params?.deviceApproved ?? false;
+  const onDeviceApproved = onDeviceApprovedProp ?? route?.params?.onDeviceApproved;
+  const onCreateAccount = onCreateAccountProp ?? route?.params?.onCreateAccount;
   const onBootstrapOwner = onBootstrapOwnerProp ?? route?.params?.onBootstrapOwner;
+  const ip = ipProp ?? route?.params?.ip;
   const [name, setName] = useState('');
+  const [about, setAbout] = useState('');
   const [handle, setHandle] = useState('');
+  const [ownerCode, setOwnerCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [awaitingOwner, setAwaitingOwner] = useState(false);
+  const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [deliveryNote, setDeliveryNote] = useState('');
-  const [onlineRelays, setOnlineRelays] = useState(() => relayService.getOnlineRelayCount());
-  const [myPeerId, setMyPeerId] = useState(() => relayService.getPeerId());
-  const timerRef = useRef(null);
   const pendingRef = useRef(null);
+  const [peerId, setPeerId] = useState(() => relayService.getPeerId());
 
   useEffect(() => {
     const unsubscribe = relayService.subscribe((event) => {
-      if (!event) return;
-      if (event.type === 'identity_updated' || event.type === 'relay_health') {
-        setMyPeerId(relayService.getPeerId());
-        setOnlineRelays(relayService.getOnlineRelayCount());
-      }
-      if (event.type === 'access_decision' && pendingRef.current) {
-        const { name: n, handle: h } = pendingRef.current;
+      if (event?.type === 'identity_updated') setPeerId(relayService.getPeerId());
+      if (event?.type === 'access_decision' && pendingRef.current) {
+        const profile = pendingRef.current;
         pendingRef.current = null;
-        setAwaitingOwner(false);
         setSubmitting(false);
-        setDeliveryNote('');
+        setAwaitingApproval(false);
         if (event.approved) {
-          if (typeof onApproved === 'function') onApproved(n, h, true, !!event.permanent);
+          if (typeof onDeviceApproved === 'function') onDeviceApproved(profile.name, profile.about);
+          Alert.alert('Device approved', 'This device is now approved. You can create accounts whenever you like.');
         } else {
-          Alert.alert('Access Denied', 'An Owner rejected your access request.');
+          Alert.alert('Device not approved', 'An Owner declined this device approval request.');
         }
       }
     });
-    return () => {
-      unsubscribe();
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, [onApproved]);
+    return unsubscribe;
+  }, [onDeviceApproved]);
 
-  const submitRequest = () => {
-    const trimmedName = name.trim();
-    const trimmedHandle = handle.trim();
-    if (verifyOwnerCode(trimmedHandle)) {
-      if (typeof onBootstrapOwner === 'function') onBootstrapOwner('owner', trimmedHandle);
-      else Alert.alert('Owner setup unavailable', 'Owner setup is not available right now.');
+  const submitDeviceRequest = () => {
+    const fullName = name.trim();
+    const details = about.trim();
+    if (!fullName || details.length < 10) {
+      Alert.alert('More details needed', 'Enter your real name and at least a short introduction (10 characters or more).');
       return;
     }
-    if (!trimmedName || !trimmedHandle) {
-      Alert.alert('Missing details', 'Enter a code name and username, or enter the Owner Code in the username box.');
+    if (ownerCode.trim()) {
+      if (!verifyOwnerCode(ownerCode.trim())) {
+        Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect.');
+        return;
+      }
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner(fullName, ownerCode.trim(), details);
       return;
     }
-
-    // An IP approval may grant temporary access, but permanent access
-    // requires an explicit approval decision for this account.
-    if (ipApproved) {
-      setSubmitting(true);
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        setSubmitting(false);
-        if (typeof onApproved === 'function') onApproved(trimmedName, trimmedHandle, false, deviceApproved);
-      }, 600);
-      return;
-    }
-
-    // Otherwise fan out a real live request over all connected Nostr relays
+    pendingRef.current = { name: fullName, about: details };
     setSubmitting(true);
-    setAwaitingOwner(true);
-    pendingRef.current = { name: trimmedName, handle: trimmedHandle };
+    setAwaitingApproval(true);
     const result = relayService.sendAccessRequest({
-      name: trimmedName,
-      handle: trimmedHandle,
+      name: fullName,
+      about: details,
+      handle: '',
       ip: ip || 'unknown',
       device: Platform.OS,
     });
-    if (result?.sent) {
-      setDeliveryNote('Request sent via ' + result.onlineCount + ' relay' + (result.onlineCount === 1 ? '' : 's') + ' · awaiting Owner approval.');
-    } else {
-      setDeliveryNote('Queued offline — will auto-send as soon as a relay connects.');
-    }
+    setDeliveryNote(result?.sent
+      ? 'Your device details have been sent for Owner review.'
+      : 'Your request is queued until a connection is available.');
   };
 
-  const cancelRequest = () => {
-    pendingRef.current = null;
-    setAwaitingOwner(false);
-    setSubmitting(false);
-    setDeliveryNote('');
+  const createUserAccount = () => {
+    const cleanHandle = handle.trim().replace(/^@/, '');
+    if (!name.trim() || !cleanHandle) {
+      Alert.alert('Missing details', 'Enter your name and a username to create this account.');
+      return;
+    }
+    if (typeof onCreateAccount === 'function') onCreateAccount(name.trim(), about.trim(), cleanHandle, false);
   };
 
   return (
     <View style={styles.container}>
       <View style={[StyleSheet.absoluteFill, styles.orbTop]} />
       <View style={[StyleSheet.absoluteFill, styles.orbBottom]} />
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
-        <View style={styles.emblem}>
-          <Text style={styles.emblemIcon}>◈</Text>
-        </View>
-        <Text style={styles.eyebrow}>DAAKUVERSE · ZERO-TRUST GATE</Text>
-        <NeonText style={styles.title}>ACCESS REQUEST</NeonText>
-        <Text style={styles.subtitle}>New identities require owner approval.</Text>
-
-        <Text style={styles.label}>CODE NAME</Text>
-        <TextInput
-          style={styles.input}
-          value={name}
-          onChangeText={setName}
-          placeholder="e.g. Kael Vex"
-          placeholderTextColor={Colors.textMuted}
-        />
-        <Text style={styles.label}>USERNAME / OWNER CODE</Text>
-        <TextInput
-          style={styles.input}
-          value={handle}
-          onChangeText={setHandle}
-          placeholder="Username or daily Owner Code"
-          placeholderTextColor={Colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-
-        <Text style={styles.label}>DEVICE IP</Text>
-        <View style={styles.ipPill}>
-          <View style={[styles.ipDot, ipApproved ? styles.ipDotOk : styles.ipDotWait]} />
-          <Text style={styles.ipText}>{ip || 'resolving...'}</Text>
-          <Text style={[styles.ipState, ipApproved ? styles.ipStateOk : styles.ipStateWait]}>
-            {ipApproved ? 'AUTHORIZED' : 'PENDING'}
+          <View style={styles.emblem}><Text style={styles.emblemIcon}>◈</Text></View>
+          <Text style={styles.eyebrow}>DAAKUVERSE · DEVICE ACCESS</Text>
+          <NeonText style={styles.title}>{deviceApproved ? 'CREATE ACCOUNT' : 'DEVICE APPROVAL'}</NeonText>
+          <Text style={styles.subtitle}>
+            {deviceApproved
+              ? 'This device is approved. Create, delete and recreate accounts whenever you need.'
+              : 'Enter your real details so an Owner can review this device. Accounts are created only after device approval.'}
           </Text>
-        </View>
 
-        {!(ipApproved || deviceApproved) && (
-          <View style={styles.ipWarning}>
-            <Text style={styles.ipWarningText}>
-              {deliveryNote ||
-                ('Peer #' + myPeerId + ' · ' + (onlineRelays > 0 ? onlineRelays + '/4 relays online' : 'connecting to relays…'))}
-            </Text>
-          </View>
-        )}
-
-        <TouchableOpacity
-          style={[styles.button, submitting && (ipApproved || deviceApproved) && styles.buttonDisabled]}
-          onPress={submitRequest}
-          disabled={submitting && (ipApproved || deviceApproved)}
-        >
-          <Text style={styles.buttonText}>
-            {awaitingOwner
-              ? 'RESEND REQUEST TO OWNER'
-              : submitting
-                ? 'SUBMITTING...'
-                : !(ipApproved || deviceApproved)
-                  ? 'SEND REQUEST TO OWNER'
-                  : 'REQUEST ACCESS'}
-          </Text>
-        </TouchableOpacity>
-        {awaitingOwner && (
-          <TouchableOpacity style={styles.cancelBtn} onPress={cancelRequest}>
-            <Text style={styles.cancelBtnText}>CANCEL / EDIT REQUEST</Text>
-          </TouchableOpacity>
-        )}
-
-        <Text style={styles.footer}>
-          Pending approval from an Owner. Owner approval can grant permanent access to your account. Without permanent approval, access expires after 24 hours.
-        </Text>
+          <Text style={styles.label}>REAL NAME</Text>
+          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Your full name" placeholderTextColor={Colors.textMuted} autoCapitalize="words" />
+          <Text style={styles.label}>ABOUT YOU</Text>
+          <TextInput style={[styles.input, styles.aboutInput]} value={about} onChangeText={setAbout} placeholder="A short introduction (at least 10 characters)" placeholderTextColor={Colors.textMuted} multiline />
+          {deviceApproved ? (
+            <>
+              <Text style={styles.label}>USERNAME</Text>
+              <TextInput style={styles.input} value={handle} onChangeText={setHandle} placeholder="Choose a username" placeholderTextColor={Colors.textMuted} autoCapitalize="none" autoCorrect={false} />
+              <TouchableOpacity style={styles.button} onPress={createUserAccount}>
+                <Text style={styles.buttonText}>CREATE ACCOUNT</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={styles.label}>OWNER PASSCODE (OPTIONAL)</Text>
+              <TextInput style={styles.input} value={ownerCode} onChangeText={setOwnerCode} placeholder="Enter only if you are an Owner" placeholderTextColor={Colors.textMuted} autoCapitalize="none" autoCorrect={false} secureTextEntry />
+              {awaitingApproval ? (
+                <>
+                  <View style={styles.ipWarning}><Text style={styles.ipWarningText}>{deliveryNote || 'Waiting for an Owner to review this device.'}</Text></View>
+                  <TouchableOpacity style={styles.cancelBtn} onPress={() => { pendingRef.current = null; setAwaitingApproval(false); setSubmitting(false); setDeliveryNote(''); }}>
+                    <Text style={styles.cancelBtnText}>CANCEL REQUEST</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <TouchableOpacity style={[styles.button, submitting && styles.buttonDisabled]} onPress={submitDeviceRequest} disabled={submitting}>
+                  <Text style={styles.buttonText}>{submitting ? 'SENDING...' : 'REQUEST DEVICE APPROVAL'}</Text>
+                </TouchableOpacity>
+              )}
+              <Text style={styles.footer}>Device approval is permanent on this installation unless revoked or app data is cleared. User accounts remain separate and can be deleted at any time.</Text>
+              <Text style={styles.footer}>Your name and introduction will be visible to the Owner reviewing the device request.</Text>
+            </>
+          )}
+          <Text style={styles.ipText}>Device identity: {peerId} · {ip || 'network details unavailable'}</Text>
         </View>
       </ScrollView>
     </View>
@@ -264,6 +222,7 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.xs,
     marginLeft: Spacing.xs,
   },
+  aboutInput: { minHeight: 84, textAlignVertical: 'top', paddingTop: 12 },
   input: {
     backgroundColor: Colors.surfaceLow,
     borderWidth: 1,
