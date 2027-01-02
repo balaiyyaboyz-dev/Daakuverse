@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, Alert, Platform, ScrollView } from 'react-native';
-import { Colors, Spacing, BorderRadius } from '../theme/colors';
+import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText } from '../components';
 import relayService from '../services/publicRelayService';
 
@@ -75,14 +75,6 @@ export default function AccessRequestScreen({
     const cleanHandle = handle.trim().replace(/^@/, '');
     if (!name.trim() || !cleanHandle) {
       Alert.alert('Missing details', 'Enter your name and a username to create this account.');
-      return;
-    }
-    if (ownerCode.trim()) {
-      if (!verifyOwnerCode(ownerCode.trim())) {
-        Alert.alert('Invalid Owner passcode', 'The Owner passcode is incorrect.');
-        return;
-      }
-      if (typeof onBootstrapOwner === 'function') onBootstrapOwner(name.trim(), ownerCode.trim(), about.trim(), cleanHandle);
       return;
     }
     if (typeof onCreateAccount === 'function') onCreateAccount(name.trim(), about.trim(), cleanHandle, false);
