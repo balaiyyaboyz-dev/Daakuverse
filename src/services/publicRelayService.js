@@ -1984,14 +1984,14 @@ class PublicRelayService {
       this.incomingCall = incoming;
       this.notifyListeners({ type: 'incoming_call', call: incoming });
     } else if (msg.action === 'decline' || msg.action === 'end') {
-      if (msg.callId && this.activeCalls[msg.callId]) {
-        delete this.activeCalls[msg.callId];
+      const wasActiveCall = !!(msg.callId && this.activeCalls[msg.callId]);
+      const wasIncomingCall = !!(this.incomingCall && this.incomingCall.id === msg.callId);
+      if (wasActiveCall) delete this.activeCalls[msg.callId];
+      if (wasIncomingCall) this.incomingCall = null;
+      if (wasActiveCall || wasIncomingCall) {
+        this.stopMediaStream();
+        this._cleanupCallPeer(msg.from);
       }
-      if (this.incomingCall && this.incomingCall.id === msg.callId) {
-        this.incomingCall = null;
-      }
-      this.stopMediaStream();
-      this._cleanupCallPeer(msg.from);
     } else if (msg.action === 'accept' && msg.callId && this.activeCalls[msg.callId]) {
       this.activeCalls[msg.callId].state = 'connected';
     }
