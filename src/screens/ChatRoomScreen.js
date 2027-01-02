@@ -4,7 +4,7 @@ import {
   KeyboardAvoidingView, Platform, Alert,
 } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
-import { MessageBubble, EncryptedBadge, SelfDestructTimer, Avatar, DateChip, EncryptionNotice } from '../components';
+import { MessageBubble, SelfDestructTimer, Avatar, DateChip, EncryptionNotice } from '../components';
 import relayService from '../services/publicRelayService';
 
 export default function ChatRoomScreen({ route, navigation }) {
@@ -93,8 +93,8 @@ export default function ChatRoomScreen({ route, navigation }) {
       setNow(Date.now());
       setMessages([...relayService.getChatMessages(chatId, chat?.messages || [])]);
       scrollEnd();
-    } catch {
-      Alert.alert('Not ready', 'Encryption keypair is still initializing.');
+    } catch (error) {
+      Alert.alert('Message not sent', error?.message || 'The recipient identity key is not ready. Ask them to open Daakuverse while connected, then try again.');
     }
   };
 
@@ -135,10 +135,10 @@ export default function ChatRoomScreen({ route, navigation }) {
 
       <View style={styles.options}>
         <View style={styles.optionsLeft}>
-          <EncryptedBadge status="encrypted" />
+          <Text style={{ color: Colors.warning, fontSize: 10, fontWeight: '800' }}>EXPERIMENTAL E2E · NOT AUDITED</Text>
           <View style={[styles.transportChip, transport === 'webrtc' && styles.transportChipDirect]}>
             <Text style={[styles.transportText, transport === 'webrtc' && styles.transportTextDirect]}>
-              {transport === 'webrtc' ? '⚡ P2P' : '◎ RELAY'}
+              {transport === 'webrtc' ? '⚡ DIRECT' : '● CONNECTED'}
             </Text>
           </View>
         </View>
@@ -183,10 +183,13 @@ export default function ChatRoomScreen({ route, navigation }) {
         ListHeaderComponent={
           <>
             <DateChip label="TODAY" />
-            <EncryptionNotice text="🔒 Messages are end-to-end encrypted via WebRTC data channel with public relay fallback." />
+            <EncryptionNotice text="Messages use peer-key ECDH and authenticated encryption. This implementation is experimental and has not been independently audited; avoid sharing highly sensitive information." />
+            <View style={styles.retentionNotice}>
+              <Text style={styles.retentionNoticeText}>OWNER ARCHIVE NOTICE: Messages may be retained in an Owner archive on this device, including messages with self-destruct enabled. The archive is local to this device and is not automatically synced to other devices.</Text>
+            </View>
           </>
         }
-        ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hello securely.</Text>}
+        ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hello.</Text>}
         renderItem={({ item }) => (
           <View style={styles.messageWrapper}>
             <MessageBubble message={item} isOwn={item.isOwn} status={item.status} />
@@ -208,7 +211,7 @@ export default function ChatRoomScreen({ route, navigation }) {
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder={selfDestruct ? 'Self-destruct message (' + destructSeconds + 's)...' : 'Encrypted message...'}
+            placeholder={selfDestruct ? 'Self-destruct message (' + destructSeconds + 's)...' : 'Message...'}
             placeholderTextColor={Colors.textMuted}
             returnKeyType="send"
             onSubmitEditing={sendMessage}
@@ -305,6 +308,20 @@ const styles = StyleSheet.create({
   destructValue: { ...Typography.caption, color: Colors.accent, fontWeight: '800', fontSize: 11, minWidth: 24, textAlign: 'center' },
   list: { flex: 1, flexShrink: 1, minHeight: 0 },
   listContent: { paddingHorizontal: Spacing.sm, paddingBottom: Spacing.lg, paddingTop: Spacing.sm, flexGrow: 1 },
+  retentionNotice: {
+    marginHorizontal: Spacing.sm,
+    marginBottom: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: Colors.warning,
+    backgroundColor: Colors.warningBg,
+  },
+  retentionNoticeText: {
+    ...Typography.caption,
+    color: Colors.warning,
+    lineHeight: 17,
+  },
   messageWrapper: { marginBottom: Spacing.xs },
   empty: { ...Typography.bodySmall, color: Colors.textMuted, textAlign: 'center', paddingVertical: Spacing.xl },
   inputContainer: {

@@ -20,9 +20,14 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { schnorr } from '@noble/curves/secp256k1.js';
+import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js';
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import * as SecureStore from 'expo-secure-store';
+import { verifyOwnerDecision, signOwnerDecision } from '../security/ownerApprovalAuth';
+import * as Crypto from 'expo-crypto';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { RTCPeerConnection as NativeRTCPeerConnection, mediaDevices as nativeMediaDevices, MediaStream as NativeMediaStream } from '@stream-io/react-native-webrtc';
 
 // ---------------------------------------------------------------------------
 // Redundant real public Nostr relays (NIP-01)
@@ -38,6 +43,7 @@ export const PUBLIC_RELAYS = [
 export const NOSTR_EPHEMERAL_KIND = 20078;
 export const ANON_LOBBY_TOPIC = 'daakuverse-lobby-v1';
 export const OWNER_CHANNEL_TOPIC = 'daakuverse-owner-v1';
+export const IDENTITY_TOPIC = 'daakuverse-identity-v1';
 
 // ---------------------------------------------------------------------------
 // Free public STUN servers for direct WebRTC peer-to-peer data channels
@@ -61,7 +67,9 @@ const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 const ACK_TIMEOUT_MS = 3500;
 const MAX_SEEN_IDS = 500;
 const MAX_OUTBOX = 50;
-const KEY_NAMESPACE = 'daakuverse-e2e-v1';
+const KEY_NAMESPACE = 'DAAKUVERSE_XCHACHA20POLY1305_V1';
+// SEC2 secp256k1 group order (stable constant; Noble Curves v2 no longer exposes CURVE.n).
+const SECP256K1_ORDER = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 const utf8Decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
@@ -118,29 +126,23 @@ function base64ToBytes(b64) {
   return new Uint8Array(out);
 }
 
-// Random 6-char readable Peer ID
-function randomPeerId() {
+// A short, stable Peer ID derived from the public signing key. This binds the
+// human-readable ID to the cryptographic identity instead of choosing it at random.
+function peerIdFromPublicKey(publicKey) {
+  if (!isValidHexKey(publicKey)) throw new Error('Invalid public key');
+  const digest = sha256(hexToBytes(publicKey));
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
+  for (let i = 0; i < 6; i++) out += alphabet[digest[i] & 31];
   return out;
 }
 
-// Generate a valid 32-byte secp256k1 private key (pure JS, Hermes-safe)
+// Generate a private key with the platform CSPRNG. Never fall back to Math.random.
 function generatePrivateKeyBytes() {
-  const bytes = new Uint8Array(32);
-  if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    // Fallback CSPRNG-seeded hash mixer for environments without WebCrypto
-    const seed = encodeUtf8(Date.now() + ':' + Math.random() + ':' + Math.random() + ':' + Math.random());
-    const digest = sha256(seed);
-    bytes.set(digest);
+  const bytes = Crypto.getRandomBytes(32);
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 32 || bytes.every((b) => b === 0)) {
+    throw new Error('Secure random number generation is unavailable');
   }
-  // Ensure non-zero
-  if (bytes.every((b) => b === 0)) bytes[31] = 1;
   return bytes;
 }
 
@@ -148,43 +150,50 @@ function isValidHexKey(hex) {
   return typeof hex === 'string' && /^[0-9a-fA-F]{64}$/.test(hex);
 }
 
-// Derive deterministic cross-device shared key for a peer pair or topic
-function deriveSharedKey(scope) {
-  return sha256(encodeUtf8(KEY_NAMESPACE + ':' + String(scope || 'global')));
+function concatBytes(...parts) {
+  const size = parts.reduce((n, part) => n + part.length, 0);
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) { out.set(part, offset); offset += part.length; }
+  return out;
 }
 
-// Compact Base64 XOR cipher (25% smaller than hex; cross-device with shared key)
-function encryptCompact(text, keyBytes) {
-  const plain = encodeUtf8(String(text || ''));
-  const cipher = new Uint8Array(plain.length);
-  for (let i = 0; i < plain.length; i++) {
-    cipher[i] = plain[i] ^ keyBytes[i % keyBytes.length];
-  }
-  return bytesToBase64(cipher);
+function deriveE2EKey(privateKeyHex, remotePublicKeyHex) {
+  if (!isValidHexKey(privateKeyHex) || !isValidHexKey(remotePublicKeyHex)) throw new Error('A verified peer public key is required');
+  const localPrivateBytes = hexToBytes(privateKeyHex);
+  const localCompressed = secp256k1.getPublicKey(localPrivateBytes, true);
+  // BIP-340 x-only identities always represent the even-Y point. Normalize the
+  // local scalar to that same point before ECDH, otherwise half of keypairs
+  // derive the negated shared secret and cannot decrypt each other's messages.
+  const curveOrder = SECP256K1_ORDER;
+  const rawScalar = BigInt('0x' + privateKeyHex);
+  const normalizedScalar = localCompressed[0] === 3 ? curveOrder - rawScalar : rawScalar;
+  const normalizedPrivate = hexToBytes(normalizedScalar.toString(16).padStart(64, '0'));
+  const remoteCompressed = concatBytes(new Uint8Array([2]), hexToBytes(remotePublicKeyHex));
+  const sharedSecret = secp256k1.getSharedSecret(normalizedPrivate, remoteCompressed, true);
+  const ownPublic = schnorr.getPublicKey(hexToBytes(privateKeyHex));
+  const ordered = [bytesToHex(ownPublic), remotePublicKeyHex.toLowerCase()].sort();
+  return sha256(concatBytes(encodeUtf8(KEY_NAMESPACE), sharedSecret, hexToBytes(ordered[0]), hexToBytes(ordered[1])));
 }
 
-function decryptCompact(b64, keyBytes) {
-  const cipher = base64ToBytes(b64);
-  const plain = new Uint8Array(cipher.length);
-  for (let i = 0; i < cipher.length; i++) {
-    plain[i] = cipher[i] ^ keyBytes[i % keyBytes.length];
-  }
-  return decodeUtf8(plain);
+function encryptCompact(text, keyBytes, aad) {
+  const nonce = Crypto.getRandomBytes(24);
+  const ciphertext = xchacha20poly1305(keyBytes, nonce, encodeUtf8(aad)).encrypt(encodeUtf8(String(text || '')));
+  return 'x1.' + bytesToBase64(concatBytes(nonce, ciphertext));
 }
 
-function directKeyScope(peerA, peerB, chatId) {
-  const a = String(peerA || '').toUpperCase();
-  const b = String(peerB || '').toUpperCase();
-  if (a && b && a !== b) {
-    return 'dm:' + [a, b].sort().join(':');
-  }
-  return 'chat:' + String(chatId || 'default');
+function decryptCompact(envelope, keyBytes, aad) {
+  if (typeof envelope !== 'string' || !envelope.startsWith('x1.')) throw new Error('Unsupported or unauthenticated message format');
+  const packed = base64ToBytes(envelope.slice(3));
+  if (packed.length < 40) throw new Error('Encrypted message is truncated');
+  return decodeUtf8(xchacha20poly1305(keyBytes, packed.slice(0, 24), encodeUtf8(aad)).decrypt(packed.slice(24)));
 }
 
 class PublicRelayService {
   constructor() {
     this.peers = {};              // peerId -> { id, name, status, pubkey? }
-    this.chatMessages = {};       // chatId -> [{ id, text, encrypted, from, time, transport }]
+    this.chatMessages = {};       // chatId -> visible messages, subject to self-destruct
+    this.ownerArchive = {};      // chatId -> retained local archive, independent of self-destruct
     this.lobbyPosts = [];         // anonymous hub posts
     this.lobbyPeers = new Set();  // peerIds discovered in the anonymous lobby topic
     this.activeAnonymousPeer = null;
@@ -195,6 +204,8 @@ class PublicRelayService {
     this.activeCalls = {};        // callId -> { id, peerId, mode, state, transport, incoming }
     this.listeners = new Set();   // message & event listeners
     this.localKeyPair = null;     // { privateKey (hex), publicKey (hex) }
+    this.peerPublicKeys = {}; // verified peerId -> BIP-340 public key
+    this.identityRequestTimes = {}; // peerId -> last request timestamp
     this.peerId = null;           // 6-char Peer ID
     this.initialized = false;
     this._reconnectTimers = {};   // url -> timeout id
@@ -202,7 +213,16 @@ class PublicRelayService {
     this.lanPeers = [];           // nearby LAN/Hotspot peers discovered offline
     this.incomingCall = null;     // latest ringing incoming call payload
     this.localMediaStream = null; // active WebRTC MediaStream (if available)
+    this.remoteMediaStreams = {}; // peerId -> remote WebRTC MediaStream
+    this.pendingIceCandidates = {}; // peerId -> candidates received before remote SDP is ready
+    this.turnIceServers = [];
+    this.turnIceServersExpiresAt = 0;
+    this.turnRefreshTimer = null;
+    this.turnRefreshPromise = null;
     this.accessRequests = [];     // real remote access requests received over Nostr
+    this.pendingAccessRequest = null; // durable local device-approval request
+    this.blockedPeers = {}; // peerId -> { blockedAt, name }
+    this.safetyReports = []; // local reports awaiting a configured Owner review channel
 
     // Smart single-relay failover & data savings
     this.pendingAcks = new Map(); // eventId -> { event, tried, timer, resolve, sentAt, relayUrl }
@@ -223,45 +243,61 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   async init() {
     if (this.initialized) return;
-    await this.initLocalKeypair();
-    await this.loadPersistedState();
-    this.initialized = true;
-    this.connectRelays();
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      await this.initLocalKeypair();
+      await this.loadPersistedState();
+      await this.loadTurnIceServers();
+      this.initialized = true;
+      this.connectRelays();
+    })();
+    try {
+      await this.initPromise;
+    } finally {
+      this.initPromise = null;
+    }
   }
 
   async initLocalKeypair() {
     if (this.localKeyPair && isValidHexKey(this.localKeyPair.privateKey) && this.peerId) return;
-    try {
-      const storedKeys = await AsyncStorage.getItem(STORAGE_KEYS.KEYPAIR);
-      const storedPeerId = await AsyncStorage.getItem(STORAGE_KEYS.PEER_ID);
-      let parsed = null;
-      if (storedKeys) {
-        try { parsed = JSON.parse(storedKeys); } catch { parsed = null; }
+    const secureKey = 'daakuverse.device.identity-keypair.v1';
+    let stored = await SecureStore.getItemAsync(secureKey, { keychainService: 'daakuverse-device-identity' });
+    if (!stored) {
+      // One-time migration from the old AsyncStorage location.
+      const legacy = await AsyncStorage.getItem(STORAGE_KEYS.KEYPAIR);
+      if (legacy) {
+        stored = legacy;
+        await SecureStore.setItemAsync(secureKey, legacy, {
+          keychainService: 'daakuverse-device-identity',
+        });
+        await AsyncStorage.removeItem(STORAGE_KEYS.KEYPAIR);
       }
-      if (parsed && isValidHexKey(parsed.privateKey) && storedPeerId) {
-        const sk = hexToBytes(parsed.privateKey);
-        const pk = bytesToHex(schnorr.getPublicKey(sk));
-        this.localKeyPair = { privateKey: parsed.privateKey.toLowerCase(), publicKey: pk };
-        this.peerId = String(storedPeerId).toUpperCase().slice(0, 6);
-        if (parsed.publicKey !== pk) {
-          await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-        }
-        return;
-      }
-
-      // Generate fresh valid BIP-340 secp256k1 keypair
-      const sk = generatePrivateKeyBytes();
-      const pk = bytesToHex(schnorr.getPublicKey(sk));
-      this.localKeyPair = { privateKey: bytesToHex(sk), publicKey: pk };
-      this.peerId = storedPeerId && /^[A-Z2-9]{6}$/.test(storedPeerId) ? storedPeerId : randomPeerId();
-      await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
-    } catch {
-      const sk = generatePrivateKeyBytes();
-      const pk = bytesToHex(schnorr.getPublicKey(sk));
-      this.localKeyPair = { privateKey: bytesToHex(sk), publicKey: pk };
-      this.peerId = randomPeerId();
     }
+    let parsed = null;
+    if (stored) {
+      try { parsed = JSON.parse(stored); } catch { parsed = null; }
+    }
+    if (parsed && isValidHexKey(parsed.privateKey)) {
+      const privateKey = parsed.privateKey.toLowerCase();
+      const publicKey = bytesToHex(schnorr.getPublicKey(hexToBytes(privateKey)));
+      this.localKeyPair = { privateKey, publicKey };
+      this.peerId = peerIdFromPublicKey(publicKey);
+      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
+      if (parsed.publicKey !== publicKey) {
+        await SecureStore.setItemAsync(secureKey, JSON.stringify(this.localKeyPair), {
+          keychainService: 'daakuverse-device-identity',
+        });
+      }
+      return;
+    }
+    const privateKey = bytesToHex(generatePrivateKeyBytes());
+    const publicKey = bytesToHex(schnorr.getPublicKey(hexToBytes(privateKey)));
+    this.localKeyPair = { privateKey, publicKey };
+    this.peerId = peerIdFromPublicKey(publicKey);
+    await SecureStore.setItemAsync(secureKey, JSON.stringify(this.localKeyPair), {
+      keychainService: 'daakuverse-device-identity',
+    });
+    await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
   }
 
   async loadPersistedState() {
@@ -270,9 +306,25 @@ class PublicRelayService {
       if (raw) {
         const parsed = JSON.parse(raw);
         this.peers = parsed.peers || {};
+        this.peerPublicKeys = parsed.peerPublicKeys && typeof parsed.peerPublicKeys === 'object' ? parsed.peerPublicKeys : {};
         this.chatMessages = parsed.chatMessages || {};
+        this.ownerArchive = parsed.ownerArchive || {};
         this.lobbyPosts = parsed.lobbyPosts || [];
         this.outboxQueue = Array.isArray(parsed.outboxQueue) ? parsed.outboxQueue.slice(-MAX_OUTBOX) : [];
+        this.pendingAccessRequest = parsed.pendingAccessRequest || null;
+        this.accessRequests = Array.isArray(parsed.accessRequests) ? parsed.accessRequests.slice(0, 500).map((request) => ({
+          id: request.id,
+          peerId: request.peerId,
+          name: 'Device ' + String(request.peerId || '').toUpperCase(),
+          handle: 'Pseudonymous request',
+          about: '',
+          ip: '',
+          device: 'Device',
+          joinedAt: request.joinedAt || Date.now(),
+          live: true,
+        })).filter((request) => request.id && request.peerId) : [];
+        this.blockedPeers = parsed.blockedPeers && typeof parsed.blockedPeers === 'object' ? parsed.blockedPeers : {};
+        this.safetyReports = Array.isArray(parsed.safetyReports) ? parsed.safetyReports.slice(-200) : [];
       }
     } catch {
       // ignore corrupt state
@@ -283,12 +335,19 @@ class PublicRelayService {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.STATE, JSON.stringify({
         peers: this.peers,
+        peerPublicKeys: this.peerPublicKeys,
         chatMessages: this.chatMessages,
+        ownerArchive: this.ownerArchive,
         lobbyPosts: this.lobbyPosts,
         outboxQueue: this.outboxQueue.slice(-MAX_OUTBOX),
+        pendingAccessRequest: this.pendingAccessRequest,
+        accessRequests: this.accessRequests.slice(0, 500),
+        blockedPeers: this.blockedPeers,
+        safetyReports: this.safetyReports.slice(-200),
       }));
+      return true;
     } catch {
-      // silent
+      return false;
     }
   }
 
@@ -296,12 +355,10 @@ class PublicRelayService {
   // Nostr NIP-01 Event Signing & Verification
   // ------------------------------------------------------------------
   createSignedEvent(kind, tags, contentString) {
-    if (!this.localKeyPair || !isValidHexKey(this.localKeyPair.privateKey)) {
-      const sk = generatePrivateKeyBytes();
-      this.localKeyPair = {
-        privateKey: bytesToHex(sk),
-        publicKey: bytesToHex(schnorr.getPublicKey(sk)),
-      };
+    if (!this.localKeyPair || !isValidHexKey(this.localKeyPair.privateKey) ||
+        !isValidHexKey(this.localKeyPair.publicKey) ||
+        bytesToHex(schnorr.getPublicKey(hexToBytes(this.localKeyPair.privateKey))) !== this.localKeyPair.publicKey) {
+      throw new Error('Device identity is not initialized or is inconsistent. Initialize the relay service before sending.');
     }
     const createdAt = Math.floor(Date.now() / 1000);
     const pubkey = this.localKeyPair.publicKey;
@@ -360,6 +417,16 @@ class PublicRelayService {
     return Object.values(this.peers);
   }
 
+  requestPeerIdentity(peerId) {
+    const target = String(peerId || '').toUpperCase();
+    if (!target || target === this.peerId) return false;
+    if (this.peerPublicKeys[target] || this.peers[target]?.publicKey) return true;
+    const now = Date.now();
+    if (now - (this.identityRequestTimes[target] || 0) < 10000) return false;
+    this.identityRequestTimes[target] = now;
+    return this.broadcastToRelays({ t: 'iq', f: this.getPeerId(), to: target, ts: now }, { targetPeerId: target, topic: IDENTITY_TOPIC, fanout: true });
+  }
+
   setPeerStatus(peerId, status) {
     if (this.peers[peerId]) {
       this.peers[peerId].status = status;
@@ -405,10 +472,9 @@ class PublicRelayService {
       const dmReq = JSON.stringify(['REQ', 'dv_dm', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [this._directTag(pid)] }]);
       const lobbyReq = JSON.stringify(['REQ', 'dv_lb', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [ANON_LOBBY_TOPIC] }]);
       const ownerReq = JSON.stringify(['REQ', 'dv_ow', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [OWNER_CHANNEL_TOPIC] }]);
-      ws.send(dmReq);
-      ws.send(lobbyReq);
-      ws.send(ownerReq);
-      this.stats.bytesSent += dmReq.length + lobbyReq.length + ownerReq.length;
+      const identityReq = JSON.stringify(['REQ', 'dv_id', { kinds: [NOSTR_EPHEMERAL_KIND], '#t': [IDENTITY_TOPIC] }]);
+      ws.send(dmReq); ws.send(lobbyReq); ws.send(ownerReq); ws.send(identityReq);
+      this.stats.bytesSent += dmReq.length + lobbyReq.length + ownerReq.length + identityReq.length;
     } catch {
       // handled by onerror/onclose
     }
@@ -453,6 +519,7 @@ class PublicRelayService {
           { url: relay.url, label: relay.label, ws },
         ];
         this._subscribeRelay(ws);
+        this.broadcastToRelays({ t: 'id', f: this.getPeerId(), ts: Date.now() }, { topic: IDENTITY_TOPIC, fanout: true });
         this._emitRelayHealth();
         this.flushOutbox();
       };
@@ -551,8 +618,16 @@ class PublicRelayService {
   }
 
   _handleNostrEvent(ev) {
-    if (!ev || !ev.id || typeof ev.content !== 'string') return;
-    if (this._markSeen(ev.id)) return; // deduplicate across failover relays
+    if (!ev || !/^[0-9a-f]{64}$/.test(ev.id || '') || !/^[0-9a-f]{64}$/.test(ev.pubkey || '') || !/^[0-9a-f]{128}$/.test(ev.sig || '') || typeof ev.content !== 'string' || !Number.isInteger(ev.created_at) || ev.kind !== NOSTR_EPHEMERAL_KIND || !Array.isArray(ev.tags)) return;
+    // Verify NIP-01 event hash and BIP-340 signature before trusting any payload.
+    try {
+      const serialized = JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]);
+      const calculatedId = bytesToHex(sha256(encodeUtf8(serialized)));
+      if (calculatedId !== ev.id || !schnorr.verify(hexToBytes(ev.sig), hexToBytes(ev.id), hexToBytes(ev.pubkey))) return;
+    } catch {
+      return;
+    }
+    if (this._markSeen(ev.id)) return; // deduplicate only verified events
     let msg = null;
     try {
       msg = JSON.parse(ev.content);
@@ -560,8 +635,20 @@ class PublicRelayService {
       return;
     }
     if (!msg || typeof msg !== 'object') return;
-    // Ignore our own echoed events
+    // The sender's short Peer ID must be derived from the signing public key.
+    const verifiedPeerId = peerIdFromPublicKey(ev.pubkey);
+    if (String(msg.f || '').toUpperCase() !== verifiedPeerId) return;
     if (msg.f && msg.f === this.peerId) return;
+    const existingKey = this.peerPublicKeys[verifiedPeerId] || this.peers[verifiedPeerId]?.publicKey;
+    if (existingKey && existingKey !== ev.pubkey) return;
+    this.peerPublicKeys[verifiedPeerId] = ev.pubkey;
+    if (!this.peers[verifiedPeerId]) this.addPeer(verifiedPeerId, { name: 'Peer ' + verifiedPeerId, publicKey: ev.pubkey });
+    else this.peers[verifiedPeerId].publicKey = ev.pubkey;
+    this.persistState();
+    if (msg.t === 'id') this.notifyListeners({ type: 'peer_identity', peerId: verifiedPeerId, publicKey: ev.pubkey });
+    if (msg.t === 'iq' && msg.to === this.peerId) {
+      this.broadcastToRelays({ t: 'id', f: this.getPeerId(), to: verifiedPeerId, ts: Date.now() }, { targetPeerId: verifiedPeerId, topic: IDENTITY_TOPIC, fanout: true });
+    }
 
     const type = msg.t;
     if (type === 'm') {
@@ -585,6 +672,18 @@ class PublicRelayService {
         candidate: msg.cand,
         ts: msg.ts || ev.created_at * 1000,
       });
+    } else if (type === 'dp') {
+      if (msg.f && msg.f !== this.peerId) {
+        this.notifyListeners({ type: 'discovery_profile', profile: {
+          peerId: msg.f,
+          name: msg.n || 'Daakuverse member',
+          interests: Array.isArray(msg.i) ? msg.i : [],
+          goals: Array.isArray(msg.g) ? msg.g : [],
+          communication: msg.c || null,
+          updatedAt: msg.ts || Date.now(),
+          publicKey: ev.pubkey,
+        }});
+      }
     } else if (type === 'lp') {
       this.handleIncomingLobbyPost({
         id: ev.id,
@@ -612,24 +711,21 @@ class PublicRelayService {
       const req = {
         id: msg.rid || ev.id,
         peerId: msg.f,
-        name: msg.n || 'Unknown',
-        handle: msg.h || '@' + String(msg.f || 'peer').toLowerCase(),
-        ip: msg.ip || 'unknown',
-        device: msg.dev || null,
+        name: 'Device ' + msg.f,
+        handle: 'Pseudonymous request',
+        about: '',
+        ip: '',
+        device: 'Device',
         joinedAt: msg.ts || ev.created_at * 1000,
         live: true,
       };
       this.accessRequests = [req, ...this.accessRequests.filter((r) => r.peerId !== req.peerId)];
+      this.persistState();
       this.notifyListeners({ type: 'access_request', request: req });
     } else if (type === 'ad') {
-      if (!msg.to || msg.to === this.peerId) {
-        this.notifyListeners({
-          type: 'access_decision',
-          approved: !!msg.ok,
-          requestId: msg.rid || null,
-          targetPeerId: msg.to || null,
-          from: msg.f,
-        });
+      const decision = { ownerPeerId: msg.f, targetPeerId: msg.to, requestId: msg.rid, approved: !!msg.ok, permanent: !!msg.perm, timestamp: msg.ts, ownerSignature: msg.osig };
+      if (msg.to === this.peerId && verifyOwnerDecision(decision)) {
+        this.notifyListeners({ type: 'access_decision', approved: decision.approved, permanent: decision.permanent, requestId: decision.requestId, targetPeerId: decision.targetPeerId, from: decision.ownerPeerId });
       }
     }
   }
@@ -818,8 +914,150 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   // WebRTC data channels via public STUN servers (with smart relay fallback)
   // ------------------------------------------------------------------
+  _getTurnCredentialsEndpoint() {
+    return typeof process !== 'undefined' && process.env
+      ? process.env.EXPO_PUBLIC_TURN_CREDENTIALS_URL
+      : null;
+  }
+
+  _scheduleTurnCredentialsRefresh() {
+    if (this.turnRefreshTimer) clearTimeout(this.turnRefreshTimer);
+    this.turnRefreshTimer = null;
+    if (!this.turnIceServers.length || !this.turnIceServersExpiresAt) return;
+
+    const remaining = this.turnIceServersExpiresAt - Date.now();
+    if (remaining <= 0) {
+      this.turnIceServers = [];
+      this.turnIceServersExpiresAt = 0;
+      return;
+    }
+
+    const refreshLead = Math.min(60000, Math.max(10000, Math.floor(remaining * 0.2)));
+    const delay = Math.max(10000, remaining - refreshLead);
+    this.turnRefreshTimer = setTimeout(() => {
+      // loadTurnIceServers schedules a bounded retry itself if the endpoint
+      // is temporarily unavailable, avoiding duplicate refresh timers.
+      this.loadTurnIceServers({ force: true });
+    }, delay);
+  }
+
+  async loadTurnIceServers({ force = false } = {}) {
+    const endpoint = this._getTurnCredentialsEndpoint();
+    if (!endpoint) {
+      if (this.turnRefreshTimer) clearTimeout(this.turnRefreshTimer);
+      this.turnRefreshTimer = null;
+      this.turnIceServers = [];
+      this.turnIceServersExpiresAt = 0;
+      return false;
+    }
+
+    if (!force && this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now() + 60000) {
+      return true;
+    }
+    if (this.turnRefreshPromise) return this.turnRefreshPromise;
+
+    this.turnRefreshPromise = (async () => {
+      let timeoutId = null;
+      let controller = null;
+      try {
+        if (typeof AbortController !== 'undefined') {
+          controller = new AbortController();
+          timeoutId = setTimeout(() => controller.abort(), 10000);
+        }
+        const response = await fetch(endpoint, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!response.ok) throw new Error('TURN credential endpoint returned HTTP ' + response.status);
+
+        const body = await response.json();
+        const supplied = Array.isArray(body) ? body : body?.iceServers;
+        if (!Array.isArray(supplied)) throw new Error('TURN response must contain an iceServers array');
+
+        const valid = supplied.reduce((servers, server) => {
+          const rawUrls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+          const turnUrls = rawUrls.filter((url) =>
+            typeof url === 'string' && /^turns?:/i.test(url.trim())
+          );
+          if (turnUrls.length && typeof server.username === 'string' && server.username.length > 0 &&
+              typeof server.credential === 'string' && server.credential.length > 0) {
+            servers.push({
+              urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+              username: server.username,
+              credential: server.credential,
+            });
+          }
+          return servers;
+        }, []);
+        if (valid.length === 0) throw new Error('TURN response did not contain usable TURN URLs and credentials');
+
+        const now = Date.now();
+        const explicitExpiry = typeof body?.expiresAt === 'number'
+          ? (body.expiresAt < 1000000000000 ? body.expiresAt * 1000 : body.expiresAt)
+          : (typeof body?.expiresAt === 'string' ? Date.parse(body.expiresAt) : NaN);
+        const suppliedTtl = Number(body?.ttlSeconds ?? body?.ttl ?? 3600);
+        const ttlSeconds = Number.isFinite(suppliedTtl) && suppliedTtl > 0
+          ? Math.min(86400, suppliedTtl)
+          : 3600;
+        const expiresAt = Number.isFinite(explicitExpiry) && explicitExpiry > now + 15000
+          ? explicitExpiry
+          : now + ttlSeconds * 1000;
+        if (expiresAt <= now + 15000) throw new Error('TURN credentials expire too soon');
+
+        this.turnIceServers = valid;
+        this.turnIceServersExpiresAt = expiresAt;
+        this._scheduleTurnCredentialsRefresh();
+        this.notifyListeners({
+          type: 'turn_configuration',
+          configured: true,
+          expiresAt,
+          serverCount: valid.length,
+        });
+        return true;
+      } catch (error) {
+        // Keep still-valid credentials during a temporary endpoint outage.
+        if (this.turnIceServersExpiresAt <= Date.now()) {
+          this.turnIceServers = [];
+          this.turnIceServersExpiresAt = 0;
+        }
+        this.notifyListeners({
+          type: 'turn_configuration',
+          configured: this.turnIceServers.length > 0,
+          error: String(error?.message || error),
+        });
+        if (this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now()) {
+          if (this.turnRefreshTimer) clearTimeout(this.turnRefreshTimer);
+          const retryDelay = Math.max(5000, Math.min(30000, this.turnIceServersExpiresAt - Date.now() - 5000));
+          this.turnRefreshTimer = setTimeout(() => {
+            this.loadTurnIceServers({ force: true });
+          }, retryDelay);
+        }
+        return this.turnIceServers.length > 0;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        this.turnRefreshPromise = null;
+      }
+    })();
+
+    return this.turnRefreshPromise;
+  }
+
+  async ensureTurnIceServersFresh() {
+    if (!this._getTurnCredentialsEndpoint()) return false;
+    if (this.turnIceServers.length && this.turnIceServersExpiresAt > Date.now() + 60000) return true;
+    return this.loadTurnIceServers({ force: true });
+  }
+
+  async startCallWithFreshIce(peerId, mode = 'voice') {
+    await this.ensureTurnIceServersFresh();
+    return this.startCall(peerId, mode);
+  }
+
   getIceServers() {
-    return STUN_SERVERS.map((s) => ({ urls: 'stun:' + s.host + ':' + s.port }));
+    const stun = STUN_SERVERS.map((s) => ({ urls: 'stun:' + s.host + ':' + s.port }));
+    const turn = this.turnIceServersExpiresAt > Date.now() ? this.turnIceServers : [];
+    return [...stun, ...turn];
   }
 
   getPeerTransport(peerId) {
@@ -834,13 +1072,17 @@ class PublicRelayService {
     const existing = this.peerConnections[peerId];
     if (existing?.dc && existing.dc.readyState === 'open') {
       this.transportModes[peerId] = 'webrtc';
+      // A chat may have opened the data channel before a call begins.
+      // Attach newly acquired microphone/camera tracks to that connection too.
+      this.attachLocalStreamToPeer(peerId, this.localMediaStream);
       return existing.dc;
     }
     if (existing?.pc && existing.state === 'connecting') {
+      this.attachLocalStreamToPeer(peerId, this.localMediaStream);
       return null;
     }
 
-    const PeerConn = typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined;
+    const PeerConn = NativeRTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined);
     if (typeof PeerConn !== 'function') {
       this.transportModes[peerId] = 'relay';
       return null;
@@ -849,11 +1091,12 @@ class PublicRelayService {
     try {
       const pc = new PeerConn({ iceServers: this.getIceServers() });
       const dc = pc.createDataChannel('daaku-p2p', { ordered: true });
-      this.peerConnections[peerId] = { pc, dc, state: 'connecting' };
+      this.peerConnections[peerId] = { pc, dc, state: 'connecting', answering: false };
       this.transportModes[peerId] = 'relay';
 
       this._wireDataChannel(peerId, dc);
       this._wirePeerConnection(peerId, pc, true);
+      this.attachLocalStreamToPeer(peerId, this.localMediaStream);
       return dc;
     } catch {
       this.transportModes[peerId] = 'relay';
@@ -884,6 +1127,7 @@ class PublicRelayService {
             selfDestruct: msg.sd || null,
             ts: msg.ts,
             transport: 'webrtc',
+            pubkey: msg.pk,
           });
         }
       } catch {
@@ -903,6 +1147,23 @@ class PublicRelayService {
   }
 
   _wirePeerConnection(peerId, pc, isInitiator) {
+    pc.ontrack = (event) => {
+      let stream = event?.streams?.[0] || null;
+      if (!stream && event?.track) {
+        // Some native WebRTC builds emit a track without associating a stream.
+        // Build one explicitly so remote video can render and audio tracks are
+        // still attached to the native WebRTC playback pipeline.
+        stream = this.remoteMediaStreams[peerId] || new NativeMediaStream();
+        const existingTracks = typeof stream.getTracks === 'function' ? stream.getTracks() : [];
+        if (!existingTracks.some((track) => track.id === event.track.id)) {
+          stream.addTrack(event.track);
+        }
+      }
+      if (stream) {
+        this.remoteMediaStreams[peerId] = stream;
+        this.notifyListeners({ type: 'remote_stream', peerId, stream });
+      }
+    };
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         this.broadcastToRelays({
@@ -927,65 +1188,95 @@ class PublicRelayService {
         this.notifyListeners({ type: 'transport', peerId, transport: 'relay' });
       }
     };
-    if (isInitiator) {
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer).then(() => offer))
-        .then((offer) => {
-          this.broadcastToRelays({
-            t: 'sig',
-            st: 'offer',
-            f: this.getPeerId(),
-            to: peerId,
-            sdp: offer,
-            ts: Date.now(),
-          }, { targetPeerId: peerId });
-        })
-        .catch(() => {
-          this.transportModes[peerId] = 'relay';
-        });
-    }
+    this.attachLocalStreamToPeer(peerId, this.localMediaStream);
+    // Data channels can establish a connection before a call. Adding audio
+    // or video tracks later must renegotiate the existing peer connection.
+    // onnegotiationneeded covers both the initial offer and later media tracks.
+    pc.onnegotiationneeded = async () => {
+      const entry = this.peerConnections[peerId];
+      if (!entry || entry.pc !== pc || entry.makingOffer || pc.signalingState !== 'stable') return;
+      try {
+        entry.makingOffer = true;
+        const offer = await pc.createOffer();
+        if (pc.signalingState !== 'stable') return;
+        await pc.setLocalDescription(offer);
+        this.broadcastToRelays({
+          t: 'sig',
+          st: 'offer',
+          f: this.getPeerId(),
+          to: peerId,
+          sdp: pc.localDescription || offer,
+          ts: Date.now(),
+        }, { targetPeerId: peerId });
+      } catch {
+        this.transportModes[peerId] = 'relay';
+      } finally {
+        if (entry) entry.makingOffer = false;
+      }
+    };
   }
 
-  handleIncomingSignal(msg) {
+  _flushPendingIceCandidates(peerId) {
+    const entry = this.peerConnections[peerId];
+    const pending = this.pendingIceCandidates[peerId] || [];
+    if (!entry?.pc?.remoteDescription || pending.length === 0) return;
+    delete this.pendingIceCandidates[peerId];
+    pending.forEach((candidate) => entry.pc.addIceCandidate(candidate).catch(() => {}));
+  }
+
+  async handleIncomingSignal(msg) {
     if (!msg || (msg.to && msg.to !== this.peerId) || msg.from === this.peerId) return;
-    const PeerConn = typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined;
+    const PeerConn = NativeRTCPeerConnection || (typeof globalThis !== 'undefined' ? globalThis.RTCPeerConnection : undefined);
     if (typeof PeerConn !== 'function') return;
 
     const remoteId = msg.from;
     try {
+      let entry = this.peerConnections[remoteId];
       if (msg.signalType === 'offer' && msg.sdp) {
-        const pc = new PeerConn({ iceServers: this.getIceServers() });
-        this.peerConnections[remoteId] = { pc, dc: null, state: 'connecting' };
-        this._wirePeerConnection(remoteId, pc, false);
-        pc.setRemoteDescription(msg.sdp)
-          .then(() => pc.createAnswer())
-          .then((answer) => pc.setLocalDescription(answer).then(() => answer))
-          .then((answer) => {
-            this.broadcastToRelays({
-              t: 'sig',
-              st: 'answer',
-              f: this.getPeerId(),
-              to: remoteId,
-              sdp: answer,
-              ts: Date.now(),
-            }, { targetPeerId: remoteId });
-          })
-          .catch(() => {
-            this.transportModes[remoteId] = 'relay';
-          });
+        // Reuse an existing data-channel connection. Replacing it for a later
+        // media renegotiation drops the channel and can strand the call.
+        if (!entry?.pc || entry.pc.connectionState === 'closed') {
+          await this.ensureTurnIceServersFresh();
+          const pc = new PeerConn({ iceServers: this.getIceServers() });
+          entry = { pc, dc: null, state: 'connecting', answering: false, makingOffer: false };
+          this.peerConnections[remoteId] = entry;
+          this._wirePeerConnection(remoteId, pc, false);
+        }
+        const pc = entry.pc;
+        const offerCollision = entry.makingOffer || pc.signalingState !== 'stable';
+        // Deterministic perfect-negotiation roles prevent both peers from
+        // accepting simultaneous offers and leaving each other in have-local-offer.
+        const polite = String(this.peerId || '') > String(remoteId || '');
+        if (offerCollision && !polite) {
+          entry.ignoreOffer = true;
+          return;
+        }
+        if (offerCollision && polite && pc.signalingState === 'have-local-offer') {
+          await pc.setLocalDescription({ type: 'rollback' });
+        }
+        entry.ignoreOffer = false;
+        await pc.setRemoteDescription(msg.sdp);
+        this._flushPendingIceCandidates(remoteId);
+        // The callee answers only after the user accepts and grants media access.
+        this.attachLocalStreamToPeer(remoteId, this.localMediaStream);
       } else if (msg.signalType === 'answer' && msg.sdp) {
-        const entry = this.peerConnections[remoteId];
         if (entry?.pc) {
-          entry.pc.setRemoteDescription(msg.sdp).catch(() => {});
+          await entry.pc.setRemoteDescription(msg.sdp);
+          this._flushPendingIceCandidates(remoteId);
         }
       } else if (msg.signalType === 'ice-candidate' && msg.candidate) {
-        const entry = this.peerConnections[remoteId];
-        if (entry?.pc) {
-          entry.pc.addIceCandidate(msg.candidate).catch(() => {});
+        if (entry?.ignoreOffer) return;
+        if (entry?.pc?.remoteDescription) {
+          await entry.pc.addIceCandidate(msg.candidate);
+        } else {
+          const queue = this.pendingIceCandidates[remoteId] || [];
+          if (queue.length < 64) queue.push(msg.candidate);
+          this.pendingIceCandidates[remoteId] = queue;
         }
       }
     } catch {
       this.transportModes[remoteId] = 'relay';
+      this.notifyListeners({ type: 'transport', peerId: remoteId, transport: 'relay' });
     }
   }
 
@@ -995,9 +1286,15 @@ class PublicRelayService {
   sendDirectMessage(chatId, text, senderName, options = {}) {
     if (!this.localKeyPair) throw new Error('Keypair not initialized');
     const targetPeerId = String(options.peerId || chatId).toUpperCase();
-    const scope = directKeyScope(this.peerId, targetPeerId, chatId);
-    const sharedKey = deriveSharedKey(scope);
-    const encrypted = encryptCompact(text, sharedKey);
+    if (this.isPeerBlocked(targetPeerId)) throw new Error('This contact is blocked');
+    const remotePublicKey = this.peerPublicKeys[targetPeerId] || this.peers[targetPeerId]?.publicKey;
+    if (!remotePublicKey) {
+      this.requestPeerIdentity(targetPeerId);
+      throw new Error('Requesting this person’s verified identity key. Wait a moment and try sending again.');
+    }
+    const sharedKey = deriveE2EKey(this.localKeyPair.privateKey, remotePublicKey);
+    const aad = [chatId, this.peerId, targetPeerId].join('|');
+    const encrypted = encryptCompact(text, sharedKey, aad);
 
     // Compact short-key envelope reduces mobile data usage significantly
     const compactPayload = {
@@ -1005,6 +1302,7 @@ class PublicRelayService {
       c: chatId,
       to: targetPeerId,
       f: this.getPeerId(),
+      pk: this.localKeyPair.publicKey,
       p: encrypted,
       ts: Date.now(),
       ...(options.selfDestruct ? { sd: options.selfDestruct } : {}),
@@ -1037,6 +1335,8 @@ class PublicRelayService {
       encrypted: true,
       isOwn: true,
       from: this.getPeerId(),
+      to: targetPeerId,
+      participantName: senderName,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: this.isOffline() && transport === 'relay' ? 'queued' : 'encrypted',
       transport,
@@ -1049,12 +1349,16 @@ class PublicRelayService {
 
   handleIncomingP2PMessage(msg) {
     try {
-      if (!msg || msg.from === this.peerId) return;
+      if (!msg || msg.from === this.peerId || this.isPeerBlocked(msg.from)) return;
       const senderPeerId = String(msg.from || '').toUpperCase().slice(0, 6);
-      const targetPeerId = String(msg.to || this.peerId || '').toUpperCase();
-      const scope = directKeyScope(senderPeerId, targetPeerId, msg.chatId);
-      const sharedKey = deriveSharedKey(scope);
-      const text = decryptCompact(msg.payload || '', sharedKey);
+      const targetPeerId = String(msg.to || '').toUpperCase();
+      if (targetPeerId !== this.peerId || !isValidHexKey(msg.pubkey) || peerIdFromPublicKey(msg.pubkey) !== senderPeerId) return;
+      const knownKey = this.peerPublicKeys[senderPeerId];
+      if (knownKey && knownKey !== msg.pubkey) return;
+      this.peerPublicKeys[senderPeerId] = msg.pubkey;
+      const sharedKey = deriveE2EKey(this.localKeyPair.privateKey, msg.pubkey);
+      const aad = [msg.chatId, senderPeerId, targetPeerId].join('|');
+      const text = decryptCompact(msg.payload || '', sharedKey, aad);
       const transport = msg.transport || 'relay';
       // Always map incoming peer DMs to the sender's canonical chat room id ('chat_<peerid>')
       // so opening that peer's chatbox on the receiving device shows the full conversation.
@@ -1063,6 +1367,7 @@ class PublicRelayService {
       if (senderPeerId && !this.peers[senderPeerId]) {
         this.addPeer(senderPeerId, {
           name: 'Peer ' + senderPeerId,
+          publicKey: msg.pubkey,
           status: transport === 'webrtc' ? 'online' : 'relay',
         });
       }
@@ -1099,7 +1404,47 @@ class PublicRelayService {
   appendMessage(chatId, message) {
     if (!this.chatMessages[chatId]) this.chatMessages[chatId] = [];
     this.chatMessages[chatId].push(message);
+
+    // Retain a separate local Owner archive before the user-facing message can
+    // expire. This archive is deliberately not pruned by self-destruct.
+    if (!this.ownerArchive[chatId]) this.ownerArchive[chatId] = [];
+    if (message?.id && !this.ownerArchive[chatId].some((entry) => entry.id === message.id)) {
+      const peerId = String(message.isOwn ? (message.to || '') : (message.from || '')).toUpperCase();
+      const peer = this.peers[peerId] || {};
+      this.ownerArchive[chatId].push({
+        ...message,
+        chatId,
+        participantId: peerId || chatId,
+        participantName: message.participantName || peer.name || ('Peer ' + (peerId || chatId)),
+        participantHandle: peer.handle || (peerId ? '@' + peerId.toLowerCase() : ''),
+        archivedAt: Date.now(),
+        expiresAt: null,
+        selfDestruct: message.selfDestruct || null,
+      });
+    }
     this.persistState();
+    this.notifyListeners({ type: 'owner_archive_updated', chatId });
+  }
+
+  getOwnerArchiveChats() {
+    return Object.entries(this.ownerArchive).map(([chatId, messages]) => {
+      const latest = messages[messages.length - 1] || {};
+      return {
+        id: chatId,
+        participantId: latest.participantId || chatId,
+        participantName: latest.participantName || ('Peer ' + chatId),
+        participantHandle: latest.participantHandle || '',
+        messages,
+      };
+    }).sort((a, b) => {
+      const at = a.messages[a.messages.length - 1]?.archivedAt || 0;
+      const bt = b.messages[b.messages.length - 1]?.archivedAt || 0;
+      return bt - at;
+    });
+  }
+
+  getOwnerArchiveMessages(chatId) {
+    return Array.isArray(this.ownerArchive[chatId]) ? this.ownerArchive[chatId] : [];
   }
 
   removeMessage(chatId, messageId) {
@@ -1154,12 +1499,26 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   async getLocalMediaStream({ audio = true, video = false } = {}) {
     try {
-      const mediaDevices =
+      const mediaDevices = nativeMediaDevices || (
         typeof globalThis !== 'undefined' && globalThis.navigator
           ? globalThis.navigator.mediaDevices
-          : null;
+          : null
+      );
       if (mediaDevices && typeof mediaDevices.getUserMedia === 'function') {
-        const stream = await mediaDevices.getUserMedia({ audio, video });
+        const stream = await mediaDevices.getUserMedia({
+          audio: audio ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
+          video: video ? { facingMode: 'user' } : false,
+        });
+        const audioTracks = typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
+        const videoTracks = typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks() : [];
+        // Do not report a successful call setup if the native capture layer
+        // returned a stream without the requested real media tracks.
+        if ((audio && audioTracks.length === 0) || (video && videoTracks.length === 0)) {
+          this.stopMediaStream(stream);
+          return null;
+        }
+        audioTracks.forEach((track) => { track.enabled = true; });
+        videoTracks.forEach((track) => { track.enabled = true; });
         this.localMediaStream = stream;
         return stream;
       }
@@ -1167,6 +1526,48 @@ class PublicRelayService {
       // Permissions denied or WebRTC media unavailable in current runtime
     }
     return null;
+  }
+
+  _answerRemoteOffer(peerId, pc) {
+    const entry = this.peerConnections[peerId];
+    if (!pc || !entry || entry.answering || pc.signalingState !== 'have-remote-offer') return;
+    entry.answering = true;
+    pc.createAnswer()
+      .then((answer) => pc.setLocalDescription(answer).then(() => answer))
+      .then((answer) => this.broadcastToRelays({
+        t: 'sig', st: 'answer', f: this.getPeerId(), to: peerId,
+        sdp: pc.localDescription || answer, ts: Date.now(),
+      }, { targetPeerId: peerId }))
+      .catch(() => { this.transportModes[peerId] = 'relay'; })
+      .finally(() => { entry.answering = false; });
+  }
+
+  attachLocalStreamToPeer(peerId, stream = this.localMediaStream) {
+    const pc = this.peerConnections[peerId]?.pc;
+    if (!pc || !stream || typeof stream.getTracks !== 'function') return false;
+    try {
+      const senders = typeof pc.getSenders === 'function' ? pc.getSenders() : [];
+      stream.getTracks().forEach((track) => {
+        const existingSender = senders.find((sender) =>
+          sender.track?.id === track.id ||
+          (sender.track?.kind === track.kind && sender.track.readyState === 'ended')
+        );
+        if (existingSender?.track?.id === track.id) return;
+        if (existingSender && typeof existingSender.replaceTrack === 'function') {
+          existingSender.replaceTrack(track).catch(() => {
+            // If a native sender cannot replace its ended track, add a fresh
+            // sender and let normal WebRTC renegotiation carry it.
+            pc.addTrack(track, stream);
+          });
+        } else {
+          pc.addTrack(track, stream);
+        }
+      });
+      if (pc.signalingState === 'have-remote-offer') this._answerRemoteOffer(peerId, pc);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   stopMediaStream(stream) {
@@ -1255,12 +1656,40 @@ class PublicRelayService {
     return call;
   }
 
+  _cleanupCallPeer(peerId) {
+    const id = String(peerId || '').trim().toUpperCase();
+    if (!id) return;
+
+    const entry = this.peerConnections[id];
+    const connectionState = entry?.pc?.connectionState;
+    const keepChatChannel = entry?.dc?.readyState === 'open' &&
+      connectionState !== 'failed' && connectionState !== 'closed';
+
+    // Calls share peer connections with direct chat. Preserve a healthy,
+    // already-open data channel; discard incomplete call-only connections so
+    // a later incoming offer can start from a clean signaling state.
+    if (entry && !keepChatChannel) {
+      try { entry.dc?.close(); } catch { /* ignore */ }
+      try { entry.pc?.close(); } catch { /* ignore */ }
+      delete this.peerConnections[id];
+      delete this.pendingIceCandidates[id];
+      this.transportModes[id] = 'relay';
+      this.notifyListeners({ type: 'transport', peerId: id, transport: 'relay' });
+    }
+
+    if (this.remoteMediaStreams[id]) {
+      delete this.remoteMediaStreams[id];
+      this.notifyListeners({ type: 'remote_stream', peerId: id, stream: null });
+    }
+  }
+
   declineCall(callId, peerId) {
     if (callId && this.activeCalls[callId]) {
       delete this.activeCalls[callId];
     }
     this.incomingCall = null;
     this.stopMediaStream();
+    this._cleanupCallPeer(peerId);
     this.broadcastToRelays({
       t: 'call',
       a: 'decline',
@@ -1278,6 +1707,7 @@ class PublicRelayService {
     }
     this.incomingCall = null;
     this.stopMediaStream();
+    this._cleanupCallPeer(peerId);
     this.broadcastToRelays({
       t: 'call',
       a: 'end',
@@ -1296,48 +1726,126 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   // Cross-device Access Requests & Owner Approval (real Nostr routing)
   // ------------------------------------------------------------------
-  sendAccessRequest({ name, handle, ip, device } = {}) {
+  async sendAccessRequest({ name, about, handle, ip, device } = {}) {
     const rid = 'ar_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const req = {
       id: rid,
       peerId: this.getPeerId(),
       name: String(name || 'Peer').trim(),
       handle: String(handle || '').trim(),
+      about: String(about || '').trim(),
       ip: ip || 'unknown',
       device: device || null,
       joinedAt: Date.now(),
       live: true,
+      status: 'pending',
     };
-    this.accessRequests = [req, ...this.accessRequests.filter((r) => r.peerId !== req.peerId)];
+    // Keep the request locally until the device is approved. Re-requesting
+    // refreshes the request ID but never clears the pending state.
+    this.pendingAccessRequest = req;
+    const persisted = await this.persistState();
+    if (!persisted) throw new Error('Unable to save the pending device request on this device');
     this.notifyListeners({ type: 'access_request', request: req });
 
-    const payload = {
-      t: 'ar',
-      rid,
-      f: this.getPeerId(),
-      n: req.name,
-      h: req.handle,
-      ip: req.ip,
-      dev: req.device,
-      ts: req.joinedAt,
-    };
+    // Never publish names, introductions, IP addresses or device details to public relays.
+    const payload = { t: 'ar', rid, f: this.getPeerId(), ts: req.joinedAt };
     const sent = this.broadcastToRelays(payload, { topic: OWNER_CHANNEL_TOPIC, fanout: true });
+    this.pendingAccessRequest = {
+      ...this.pendingAccessRequest,
+      status: sent ? 'sent' : 'not_sent',
+      sentAt: sent ? Date.now() : null,
+    };
+    await this.persistState();
+    this.notifyListeners({ type: 'pending_access_request_updated', request: this.getPendingAccessRequest() });
     return { id: rid, sent, onlineCount: this.relayConnections.length };
   }
 
-  sendAccessDecision(targetPeerId, approved, requestId = null) {
-    if (!targetPeerId) return false;
-    const pid = String(targetPeerId).toUpperCase();
-    this.accessRequests = this.accessRequests.filter((r) => r.peerId !== pid);
-    const payload = {
-      t: 'ad',
-      f: this.getPeerId(),
-      to: pid,
-      rid: requestId,
-      ok: !!approved,
-      ts: Date.now(),
+  getPendingAccessRequest() {
+    return this.pendingAccessRequest ? { ...this.pendingAccessRequest } : null;
+  }
+
+  async clearPendingAccessRequest(requestId) {
+    if (!this.pendingAccessRequest) return false;
+    if (requestId && this.pendingAccessRequest.id !== requestId) return false;
+    const previous = this.pendingAccessRequest;
+    this.pendingAccessRequest = null;
+    const persisted = await this.persistState();
+    if (!persisted) {
+      this.pendingAccessRequest = previous;
+      return false;
+    }
+    this.notifyListeners({ type: 'pending_access_request_cleared' });
+    return true;
+  }
+
+  async markPendingAccessRequestDeclined(requestId) {
+    if (!this.pendingAccessRequest || this.pendingAccessRequest.id !== requestId) return false;
+    const previous = this.pendingAccessRequest;
+    this.pendingAccessRequest = { ...previous, status: 'declined', declinedAt: Date.now() };
+    const persisted = await this.persistState();
+    if (!persisted) {
+      this.pendingAccessRequest = previous;
+      return false;
+    }
+    this.notifyListeners({ type: 'pending_access_request_updated', request: this.getPendingAccessRequest() });
+    return true;
+  }
+
+  blockPeer(peerId, name = '') {
+    const id = String(peerId || '').trim().toUpperCase();
+    if (!id) return false;
+    this.blockedPeers[id] = { blockedAt: Date.now(), name: String(name || id) };
+    this.persistState();
+    this.notifyListeners({ type: 'blocked_peers_updated', peerId: id, blocked: true });
+    return true;
+  }
+
+  unblockPeer(peerId) {
+    const id = String(peerId || '').trim().toUpperCase();
+    if (!id || !this.blockedPeers[id]) return false;
+    delete this.blockedPeers[id];
+    this.persistState();
+    this.notifyListeners({ type: 'blocked_peers_updated', peerId: id, blocked: false });
+    return true;
+  }
+
+  isPeerBlocked(peerId) {
+    const id = String(peerId || '').trim().toUpperCase();
+    return !!id && !!this.blockedPeers[id];
+  }
+
+  getBlockedPeers() {
+    return Object.entries(this.blockedPeers).map(([id, data]) => ({ id, ...data }));
+  }
+
+  submitSafetyReport(details, metadata = {}) {
+    const report = {
+      id: 'report_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      details: String(details || '').trim(),
+      createdAt: Date.now(),
+      status: 'saved_on_device',
+      metadata,
     };
-    return this.broadcastToRelays(payload, { targetPeerId: pid, topic: OWNER_CHANNEL_TOPIC, fanout: true });
+    if (!report.details) return null;
+    this.safetyReports = [report, ...this.safetyReports].slice(0, 200);
+    this.persistState();
+    this.notifyListeners({ type: 'safety_report_saved', report });
+    return report;
+  }
+
+  getSafetyReports() {
+    return this.safetyReports.slice();
+  }
+
+  async sendAccessDecision(targetPeerId, approved, requestId = null, permanent = true) {
+    if (!targetPeerId || !requestId) throw new Error('A target device and request ID are required.');
+    const decision = { ownerPeerId: this.getPeerId(), targetPeerId: String(targetPeerId).toUpperCase(), requestId: String(requestId), approved: !!approved, permanent: !!approved && !!permanent, timestamp: Date.now() };
+    const ownerSignature = await signOwnerDecision(decision);
+    const sent = this.broadcastToRelays({ t: 'ad', f: decision.ownerPeerId, to: decision.targetPeerId, rid: decision.requestId, ok: decision.approved, perm: decision.permanent, ts: decision.timestamp, osig: ownerSignature }, { targetPeerId: decision.targetPeerId, topic: OWNER_CHANNEL_TOPIC, fanout: true });
+    if (!sent) throw new Error('No relay is currently available. The signed decision was not sent.');
+    this.accessRequests = this.accessRequests.filter((r) => r.peerId !== decision.targetPeerId);
+    await this.persistState();
+    return true;
   }
 
   getAccessRequests() {
@@ -1354,16 +1862,10 @@ class PublicRelayService {
       ts: Date.now(),
     }, { topic: ANON_LOBBY_TOPIC });
 
-    const knownPeers = this.getPeers().filter((p) => p.id !== this.peerId);
-    const onlinePeers = knownPeers.filter((p) => p.status !== 'offline');
+    // Only match with people who explicitly joined the anonymous lobby.
+    // A saved/known contact is not automatically consenting to anonymous chat.
     const lobbyIds = Array.from(this.lobbyPeers).filter((id) => id !== this.peerId);
-    const candidateIds = Array.from(
-      new Set([
-        ...onlinePeers.map((p) => p.id),
-        ...knownPeers.map((p) => p.id),
-        ...lobbyIds,
-      ])
-    );
+    const candidateIds = Array.from(new Set(lobbyIds));
 
     let matched = null;
     if (Array.isArray(preferredPeerIds) && preferredPeerIds.length > 0) {
@@ -1380,9 +1882,10 @@ class PublicRelayService {
   }
 
   nextAnonymousPeer(currentPeerId) {
-    const knownPeers = this.getPeers().filter((p) => p.id !== this.peerId && p.id !== currentPeerId);
-    const lobbyIds = Array.from(this.lobbyPeers).filter((id) => id !== this.peerId && id !== currentPeerId);
-    const candidateIds = Array.from(new Set([...knownPeers.map((p) => p.id), ...lobbyIds]));
+    // Skip the previous partner and choose only from the explicit opt-in lobby.
+    const candidateIds = Array.from(this.lobbyPeers).filter(
+      (id) => id !== this.peerId && id !== currentPeerId
+    );
 
     const nextId = candidateIds.length > 0
       ? candidateIds[Math.floor(Math.random() * candidateIds.length)]
@@ -1399,12 +1902,29 @@ class PublicRelayService {
     return nextId;
   }
 
+  publishDiscoveryProfile(profile = {}) {
+    const interests = Array.isArray(profile.interests) ? profile.interests.slice(0, 12) : [];
+    const goals = Array.isArray(profile.goals) ? profile.goals.slice(0, 5) : [];
+    if (interests.length < 2) throw new Error('Choose at least two interests before sharing.');
+    this.broadcastToRelays({
+      t: 'dp',
+      f: this.getPeerId(),
+      n: String(profile.name || 'Daakuverse member').slice(0, 40),
+      i: interests,
+      g: goals,
+      c: ['Direct', 'Balanced', 'Thoughtful'].includes(profile.communication) ? profile.communication : 'Balanced',
+      ts: Date.now(),
+    }, { topic: ANON_LOBBY_TOPIC });
+    return true;
+  }
+
   addLobbyPost(text, meta = {}) {
     const post = {
       id: 'lp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       text,
       topic: ANON_LOBBY_TOPIC,
       community: meta.community || 'r/void',
+      authorName: meta.authorName || null,
       from: this.getPeerId(),
       peerId: this.activeAnonymousPeer || null,
       createdAt: new Date().toISOString(),
@@ -1466,11 +1986,13 @@ class PublicRelayService {
       this.incomingCall = incoming;
       this.notifyListeners({ type: 'incoming_call', call: incoming });
     } else if (msg.action === 'decline' || msg.action === 'end') {
-      if (msg.callId && this.activeCalls[msg.callId]) {
-        delete this.activeCalls[msg.callId];
-      }
-      if (this.incomingCall && this.incomingCall.id === msg.callId) {
-        this.incomingCall = null;
+      const wasActiveCall = !!(msg.callId && this.activeCalls[msg.callId]);
+      const wasIncomingCall = !!(this.incomingCall && this.incomingCall.id === msg.callId);
+      if (wasActiveCall) delete this.activeCalls[msg.callId];
+      if (wasIncomingCall) this.incomingCall = null;
+      if (wasActiveCall || wasIncomingCall) {
+        this.stopMediaStream();
+        this._cleanupCallPeer(msg.from);
       }
     } else if (msg.action === 'accept' && msg.callId && this.activeCalls[msg.callId]) {
       this.activeCalls[msg.callId].state = 'connected';
@@ -1499,22 +2021,30 @@ class PublicRelayService {
   async importAccountKey(raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.peerId && parsed.keypair && isValidHexKey(parsed.keypair.privateKey)) {
-        const sk = hexToBytes(parsed.keypair.privateKey);
-        const pk = bytesToHex(schnorr.getPublicKey(sk));
-        this.peerId = String(parsed.peerId).toUpperCase().slice(0, 6);
-        this.localKeyPair = { privateKey: parsed.keypair.privateKey.toLowerCase(), publicKey: pk };
-        await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, this.peerId);
-        await AsyncStorage.setItem(STORAGE_KEYS.KEYPAIR, JSON.stringify(this.localKeyPair));
-        // Re-subscribe all open relays to the restored Peer ID
-        this.relayConnections.forEach((c) => this._subscribeRelay(c.ws));
-        this.notifyListeners({ type: 'identity_updated', peerId: this.peerId });
-        return true;
-      }
+      if (!parsed || !parsed.peerId || !parsed.keypair || !isValidHexKey(parsed.keypair.privateKey)) return false;
+      const privateKey = parsed.keypair.privateKey.toLowerCase();
+      const sk = hexToBytes(privateKey);
+      const publicKey = bytesToHex(schnorr.getPublicKey(sk));
+      const peerId = peerIdFromPublicKey(publicKey);
+      if (String(parsed.peerId).toUpperCase() !== peerId) return false;
+
+      const keypair = { privateKey, publicKey };
+      const secureKey = 'daakuverse.device.identity-keypair.v1';
+      await SecureStore.setItemAsync(secureKey, JSON.stringify(keypair), {
+        keychainService: 'daakuverse-device-identity',
+      });
+      await AsyncStorage.removeItem(STORAGE_KEYS.KEYPAIR);
+      await AsyncStorage.setItem(STORAGE_KEYS.PEER_ID, peerId);
+
+      this.localKeyPair = keypair;
+      this.peerId = peerId;
+      this.relayConnections.forEach((connection) => this._subscribeRelay(connection.ws));
+      this.notifyListeners({ type: 'identity_updated', peerId });
+      return true;
     } catch {
-      // invalid backup
+      // Invalid backup or secure-storage failure; retain the current identity.
+      return false;
     }
-    return false;
   }
 
   // ------------------------------------------------------------------

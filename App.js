@@ -1,4 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import React, { useState, useEffect, useCallback } from 'react';
 import { StyleSheet, View, Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -7,11 +8,14 @@ import * as Device from 'expo-device';
 import PublicRelayService from './src/services/publicRelayService';
 import AppNavigator from './src/navigation/AppNavigator';
 import { deletedUsers } from './src/data/mock';
+import { verifyOwnerCode } from './src/security/ownerCode';
 
 const STORAGE_KEY = '@vault_user';
 const IP_STORAGE_KEY = '@vault_ips';
 const IP_RECORDS_KEY = '@vault_ip_records';
-const ACCOUNT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEVICE_APPROVED_KEY = '@vault_device_approved';
+const DEVICE_PROFILE_KEY = '@vault_device_profile';
+const ACCOUNT_HISTORY_KEY = '@vault_device_accounts';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -19,6 +23,10 @@ export default function App() {
   const [ipApproved, setIpApproved] = useState(false);
   const [approvedIps, setApprovedIps] = useState([]);
   const [ipRecords, setIpRecords] = useState([]);
+  const [deviceApproved, setDeviceApproved] = useState(false);
+  const [deviceProfile, setDeviceProfile] = useState(null);
+  const [deviceAccounts, setDeviceAccounts] = useState([]);
+  const [ownerReturnUser, setOwnerReturnUser] = useState(null);
 
   const getIpRecords = useCallback(async () => {
     try {
@@ -145,7 +153,22 @@ export default function App() {
         if (mounted) setUser(null);
       }
     };
+    const loadAccessState = async () => {
+      try {
+        const approved = await AsyncStorage.getItem(DEVICE_APPROVED_KEY);
+        const profileRaw = await AsyncStorage.getItem(DEVICE_PROFILE_KEY);
+        const accountsRaw = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
+        if (mounted) {
+          setDeviceApproved(approved === 'true');
+          setDeviceProfile(profileRaw ? JSON.parse(profileRaw) : null);
+          setDeviceAccounts(accountsRaw ? JSON.parse(accountsRaw) : []);
+        }
+      } catch {
+        if (mounted) setDeviceApproved(false);
+      }
+    };
     loadUser();
+    loadAccessState();
     return () => { mounted = false; };
   }, []);
 
@@ -156,19 +179,14 @@ export default function App() {
         const stored = await AsyncStorage.getItem(IP_STORAGE_KEY);
         const parsed = stored ? JSON.parse(stored) : [];
         const list = Array.isArray(parsed) ? parsed : [];
-        // Ensure 49.37.195.78 is approved
-        if (!list.includes('49.37.195.78')) {
-          list.push('49.37.195.78');
-          await AsyncStorage.setItem(IP_STORAGE_KEY, JSON.stringify(list));
-        }
         if (mounted) {
           setApprovedIps(list);
-          setIpApproved(ip ? list.includes(ip) : false);
+          setIpApproved(false);
         }
       } catch {
         if (mounted) {
-          setApprovedIps(['49.37.195.78']);
-          setIpApproved(ip === '49.37.195.78');
+          setApprovedIps([]);
+          setIpApproved(false);
         }
       }
     };
@@ -180,36 +198,7 @@ export default function App() {
     let mounted = true;
     const loadRecords = async () => {
       const records = await getIpRecords();
-      // Ensure 49.37.195.78 record exists
-      const exists = records.find((r) => r.ip === '49.37.195.78');
-      let finalRecords = records;
-      if (!exists) {
-        const mockRecord = {
-          ip: '49.37.195.78',
-          firstSeen: Date.now(),
-          lastSeen: Date.now(),
-          networkType: 'unknown',
-          isConnected: true,
-          geo: {
-            country: 'India',
-            region: 'Maharashtra',
-            city: 'Mumbai',
-            lat: 19.076,
-            lon: 72.8777,
-            isp: 'Mobile Network',
-            org: 'Cellular Carrier',
-            timezone: 'Asia/Kolkata',
-          },
-          device: {
-            brand: 'Generic',
-            modelName: 'Mobile Device',
-            platform: Platform.OS,
-          },
-        };
-        finalRecords = [mockRecord, ...records];
-        await AsyncStorage.setItem(IP_RECORDS_KEY, JSON.stringify(finalRecords));
-      }
-      if (mounted) setIpRecords(finalRecords);
+      if (mounted) setIpRecords(records);
     };
     loadRecords();
     return () => { mounted = false; };
@@ -224,44 +213,87 @@ export default function App() {
     return () => { mounted = false; };
   }, []);
 
-  const grantAccess = async (userId, isOwner, ownerApproved = false) => {
-    // Owners and users explicitly approved by the Owner over Nostr bypass the
-    // local IP gate; everyone else needs an already-approved IP.
-    if (isOwner || ipApproved || ownerApproved) {
-      if (ownerApproved && ip && ip !== 'unknown') {
-        try {
-          const stored = await AsyncStorage.getItem(IP_STORAGE_KEY);
-          const parsed = stored ? JSON.parse(stored) : [];
-          const list = Array.isArray(parsed) ? parsed : [];
-          if (!list.includes(ip)) {
-            list.push(ip);
-            await AsyncStorage.setItem(IP_STORAGE_KEY, JSON.stringify(list));
-          }
-          setApprovedIps([...list]);
-          setIpApproved(true);
-        } catch {
-          // ignore storage failure; still unlock in memory
-          setIpApproved(true);
-        }
-      }
-      const now = Date.now();
-      const newUser = {
-        id: userId || 'user_' + now,
-        isOwner: !!isOwner,
-        createdAt: now,
-        expiresAt: now + ACCOUNT_TTL_MS,
-        ip,
-      };
-      try {
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
-      } catch {
-        // Still grant in-memory access if persistence fails.
-      }
-      setUser(newUser);
-      Alert.alert('Access granted', 'Your account is temporary and expires in 24 hours.');
-    } else {
-      Alert.alert('IP not approved', 'Your IP address requires owner approval before access can be granted.');
+  const approveDevice = async (fullName, about) => {
+    const profile = {
+      fullName: String(fullName || '').trim(),
+      about: String(about || '').trim(),
+      approvedAt: Date.now(),
+      deviceId: PublicRelayService.getPeerId(),
+      platform: Platform.OS,
+      device: Device.modelName || Device.modelId || 'Unknown device',
+    };
+    await AsyncStorage.setItem(DEVICE_PROFILE_KEY, JSON.stringify(profile));
+    await AsyncStorage.setItem(DEVICE_APPROVED_KEY, 'true');
+    setDeviceProfile(profile);
+    setDeviceApproved(true);
+  };
+
+  const saveAccountHistory = async (nextAccounts) => {
+    await AsyncStorage.setItem(ACCOUNT_HISTORY_KEY, JSON.stringify(nextAccounts));
+    setDeviceAccounts(nextAccounts);
+  };
+
+  const createAccount = async (fullName, about, requestedHandle, isOwner = false) => {
+    if (!deviceApproved && !isOwner) {
+      Alert.alert('Device approval required', 'This device must be approved before creating accounts.');
+      return;
     }
+    const handle = String(requestedHandle || fullName || 'user')
+      .trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24).toLowerCase();
+    if (!handle) {
+      Alert.alert('Choose a username', 'Enter a username containing letters, numbers or underscores.');
+      return;
+    }
+    const now = Date.now();
+    const account = {
+      id: handle + ':' + now,
+      accountHandle: handle,
+      handle: '@' + handle,
+      name: String(fullName || '').trim(),
+      about: String(about || '').trim(),
+      isOwner: !!isOwner,
+      createdAt: now,
+      deletedAt: null,
+    };
+    const history = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
+    const accounts = history ? JSON.parse(history) : [];
+    const updated = [account, ...accounts];
+    await saveAccountHistory(updated);
+    const newUser = {
+      id: handle,
+      accountRecordId: account.id,
+      handle: '@' + handle,
+      name: account.name,
+      about: account.about,
+      isOwner: !!isOwner,
+      deviceApproved: !!deviceApproved,
+      createdAt: now,
+      expiresAt: null,
+      ip,
+    };
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
+    setUser(newUser);
+    Alert.alert('Account created', 'Your account is ready on this approved device.');
+  };
+
+  const bootstrapOwner = async (fullName, code) => {
+    if (!verifyOwnerCode(code)) {
+      Alert.alert('Invalid Owner Code', 'The Owner Code is incorrect or has expired. Owner Mode was not activated.');
+      return false;
+    }
+    // Owner Mode is a temporary privilege session, not an account. Preserve
+    // the normal account in storage and restore it when Owner Mode ends.
+    setOwnerReturnUser(user || null);
+    setUser({
+      id: 'owner_session_' + Date.now(),
+      name: 'Owner',
+      handle: '@owner',
+      isOwner: true,
+      isTemporaryOwnerSession: true,
+      createdAt: Date.now(),
+      expiresAt: null,
+    });
+    return true;
   };
 
   const approveIp = async (ipAddress) => {
@@ -300,46 +332,48 @@ export default function App() {
   };
 
   const logout = async () => {
-    try {
-      await AsyncStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
+    if (user?.isTemporaryOwnerSession) {
+      setUser(ownerReturnUser || null);
+      setOwnerReturnUser(null);
+      return;
     }
+    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     setUser(null);
   };
 
   const onBlock = (contactId) => {
-    Alert.alert('Contact blocked');
+    const blocked = PublicRelayService.blockPeer(contactId);
+    Alert.alert(blocked ? 'Contact blocked' : 'Unable to block', blocked ? 'Messages from this peer will be ignored on this device.' : 'A valid peer ID is required.');
   };
 
   const onReport = (text) => {
-    Alert.alert('Report submitted', 'The owner has been notified.');
+    const report = PublicRelayService.submitSafetyReport(text);
+    Alert.alert(report ? 'Report saved' : 'Unable to save report', report
+      ? 'The report is saved on this device. It has not been sent to an Owner because no authenticated Owner reporting destination is configured.'
+      : 'Enter details before submitting the report.');
   };
 
   const onDeleteAccount = async () => {
     if (!user) return;
-    const softDeleted = { ...user, deleted: true };
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(softDeleted));
-    } catch {
-      // ignore
-    }
+    const deletedAt = Date.now();
+    const history = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
+    const accounts = history ? JSON.parse(history) : [];
+    const updated = accounts.map((item) => (item.id === user.accountRecordId || (!user.accountRecordId && item.accountHandle === user.id && !item.deletedAt)) ? { ...item, deletedAt } : item);
+    await saveAccountHistory(updated);
+    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     if (user.id && !deletedUsers.includes(user.id)) deletedUsers.push(user.id);
-    setUser(softDeleted);
+    setUser(null);
   };
 
   const onKillerSwitch = async () => {
-    if (!user) return;
-    const reverted = { ...user, isOwner: false };
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(reverted));
-    } catch {
-      // ignore
-    }
-    setUser(reverted);
+    // Restore the account that was active before Owner Mode. If Owner Mode
+    // was entered before device approval, return to the approval screen.
+    setUser(ownerReturnUser || null);
+    setOwnerReturnUser(null);
   };
 
   return (
+    <SafeAreaProvider>
     <View style={styles.container}>
       <StatusBar style="auto" backgroundColor="#0a0a0f" />
       <AppNavigator
@@ -348,7 +382,12 @@ export default function App() {
         ipApproved={ipApproved}
         approvedIps={approvedIps}
         ipRecords={ipRecords}
-        grantAccess={grantAccess}
+        deviceApproved={deviceApproved}
+        deviceProfile={deviceProfile}
+        deviceAccounts={deviceAccounts}
+        onDeviceApproved={approveDevice}
+        onCreateAccount={createAccount}
+        bootstrapOwner={bootstrapOwner}
         approveIp={approveIp}
         revokeIp={revokeIp}
         refreshTelemetry={collectTelemetry}
@@ -359,6 +398,7 @@ export default function App() {
         onKillerSwitch={onKillerSwitch}
       />
     </View>
+    </SafeAreaProvider>
   );
 }
 

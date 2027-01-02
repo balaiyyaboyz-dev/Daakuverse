@@ -1,36 +1,27 @@
 import React from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { View, Text, Image, TouchableOpacity, TextInput, StyleSheet } from 'react-native';
-import { Colors } from '../theme/colors';
-
-export function NeonText({children,style,...props}) {
-  return <Text {...props} style={[{color:Colors.primary,fontWeight:'800'},style]}>{children}</Text>;
-}
-export function Avatar({name='?',size=44,color=Colors.primary,uri,style}) {
-  return <View style={[styles.avatar,{width:size,height:size,borderRadius:size/2,backgroundColor:color+'22',borderColor:color},style]}>
-    {uri ? <Image source={{uri}} style={{width:size,height:size,borderRadius:size/2}}/> : <Text style={{color,fontWeight:'800'}}>{String(name).slice(0,1).toUpperCase()}</Text>}
-  </View>;
-}
-export function EncryptedBadge({label='Encrypted'}) { return <Text style={styles.badge}>🔒 {label}</Text>; }
-export function UnreadBadge({count=0}) { return count>0 ? <View style={styles.unread}><Text style={styles.badgeText}>{count}</Text></View> : null; }
-export function SearchBar({value,onChangeText,placeholder='Search'}) { return <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={Colors.textMuted} style={styles.search}/>; }
-export function StoryRing({children}) { return <View style={styles.story}>{children}</View>; }
-export function TabBar({tabs=[],activeTab,onChange}) { return <View style={styles.tabs}>{tabs.map(t=><Text key={t.id} onPress={()=>onChange?.(t.id)} style={[styles.tab,activeTab===t.id&&{color:Colors.primary}]}>{t.icon||''} {t.label}</Text>)}</View>; }
-export function MessageBubble({message,item}) { const m=message||item||{}; return <View style={[styles.bubble,m.isOwn?styles.own:styles.incoming]}><Text style={styles.body}>{m.text||''}</Text><Text style={styles.meta}>{m.time||''}</Text></View>; }
-export function SelfDestructTimer({seconds}) { return <Text style={styles.meta}>⌛ {seconds ?? ''}s</Text>; }
-export function DateChip({date,children}) { return <Text style={styles.date}>{children||date||''}</Text>; }
-export function EncryptionNotice({children}) { return <Text style={styles.notice}>🔐 {children||'Messages are encrypted'}</Text>; }
-export function GlassCard({children,style}) { return <View style={[styles.card,style]}>{children}</View>; }
-export function PostCard({post={},children}) { return <View style={styles.card}>{children||<><Text style={styles.body}>{post.title||post.text||''}</Text><Text style={styles.meta}>{post.author||''}</Text></>}</View>; }
-export function SectionListRow({title,subtitle,onPress}) { return <TouchableOpacity onPress={onPress} style={styles.row}><View><Text style={styles.body}>{title}</Text>{!!subtitle&&<Text style={styles.meta}>{subtitle}</Text>}</View></TouchableOpacity>; }
+import { Colors, BorderRadius, Spacing } from '../theme/colors';
+export function NeonText({children,style,...props}){return <Text {...props} style={[{color:Colors.primary,fontWeight:'800'},style]}>{children}</Text>;}
+export function Avatar({name='?',size=44,color=Colors.primary,uri,style}){return <View style={[styles.avatar,{width:size,height:size,borderRadius:size/2,backgroundColor:color+'22',borderColor:color+'55'},style]}>{uri?<Image source={{uri}} style={{width:size,height:size,borderRadius:size/2}}/>:<Text style={{color,fontWeight:'800',fontSize:Math.max(14,size*.38)}}>{String(name).slice(0,1).toUpperCase()}</Text>}</View>;}
+export function EncryptedBadge({label='Private chat'}){return <Text style={styles.badge}>✦ {label}</Text>;}
+export function UnreadBadge({count=0}){return count>0?<View style={styles.unread}><Text style={styles.badgeText}>{count>99?'99+':count}</Text></View>:null;}
+export function SearchBar({value,onChangeText,placeholder='Search'}){return <View style={styles.searchWrap}><Text style={styles.searchIcon}>⌕</Text><TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={Colors.textMuted} style={styles.search} returnKeyType="search"/></View>;}
+export function StoryRing({name,label,size=52,online,onPress}){return <TouchableOpacity onPress={onPress} activeOpacity={.78} style={styles.storyWrap}><View style={[styles.storyRing,{width:size+6,height:size+6,borderRadius:(size+6)/2}]}><View style={[styles.storyAvatar,{width:size,height:size,borderRadius:size/2}]}><Text style={styles.storyInitial}>{String(name||label||'?').slice(0,1).toUpperCase()}</Text></View>{online?<View style={styles.storyOnline}/>:null}</View><Text numberOfLines={1} style={styles.storyLabel}>{name||label||'Person'}</Text></TouchableOpacity>;}
+export function TabBar({tabs=[],active,activeTab,onChange}){const selected=active||activeTab;const insets=useSafeAreaInsets();return <View style={[styles.tabs,{paddingBottom:Math.max(insets.bottom,8)}]}>{tabs.map(t=><TouchableOpacity key={t.id} onPress={()=>onChange?.(t.id)} style={styles.tabButton}><Text style={[styles.tabIcon,selected===t.id&&styles.tabIconActive]}>{t.icon||'•'}</Text><Text style={[styles.tab,selected===t.id&&styles.tabActive]}>{t.label}</Text></TouchableOpacity>)}</View>;}
+export function MessageBubble({message,item}){const m=message||item||{};return <View style={[styles.bubble,m.isOwn?styles.own:styles.incoming]}><Text style={styles.body}>{m.text||''}</Text><Text style={styles.meta}>{m.time||''}</Text></View>;}
+export function SelfDestructTimer({seconds}){return <Text style={styles.meta}>⌛ {seconds??''}s</Text>;}
+export function DateChip({date,children}){return <Text style={styles.date}>{children||date||''}</Text>;}
+export function EncryptionNotice({children}){return <Text style={styles.notice}>ⓘ {children||'Connection information'}</Text>;}
+export function GlassCard({children,style}){return <View style={[styles.card,style]}>{children}</View>;}
+export function PostCard({post={},children,onShare,style}){return <View style={[styles.postCard,style]}>{children||<><Text style={styles.postMeta}>{post.community} · {post.author} · {post.time}</Text>{!!post.title&&<Text style={styles.postTitle}>{post.title}</Text>}<Text style={styles.body}>{post.text||''}</Text><View style={styles.postActions}><Text style={styles.postAction}>▲ {post.score||0}</Text><Text style={styles.postAction}>◯ {post.commentCount||0} comments</Text>{onShare?<Text onPress={()=>onShare(post)} style={styles.postAction}>↗ Share</Text>:null}</View></>}</View>;}
+export function SectionListRow({title,subtitle,onPress,icon,danger}){return <TouchableOpacity onPress={onPress} activeOpacity={.7} style={styles.row}>{!!icon&&<Text style={styles.rowIcon}>{icon}</Text>}<View style={styles.rowCopy}><Text style={[styles.body,danger&&{color:Colors.danger}]}>{title}</Text>{!!subtitle&&<Text style={styles.meta}>{subtitle}</Text>}</View><Text style={styles.chevron}>›</Text></TouchableOpacity>;}
 const styles=StyleSheet.create({
- avatar:{alignItems:'center',justifyContent:'center',borderWidth:1,overflow:'hidden'},
- badge:{color:Colors.success,fontSize:10},badgeText:{color:'#071015',fontSize:11,fontWeight:'800'},
- unread:{minWidth:18,height:18,borderRadius:9,backgroundColor:Colors.primary,alignItems:'center',justifyContent:'center',paddingHorizontal:4},
- search:{backgroundColor:Colors.surface,borderColor:Colors.border,borderWidth:1,borderRadius:12,color:Colors.textPrimary,padding:12},
- story:{borderWidth:2,borderColor:Colors.primary,borderRadius:40,padding:3},
- tabs:{flexDirection:'row',justifyContent:'space-around',padding:12},tab:{color:Colors.textSecondary,fontSize:12},
- bubble:{maxWidth:'85%',padding:12,borderRadius:14,marginVertical:4},own:{alignSelf:'flex-end',backgroundColor:Colors.outgoing},incoming:{alignSelf:'flex-start',backgroundColor:Colors.incoming},
- body:{color:Colors.textPrimary},meta:{color:Colors.textMuted,fontSize:10,marginTop:4},date:{color:Colors.textMuted,textAlign:'center',padding:8},
- notice:{color:Colors.success,fontSize:11,padding:8},card:{backgroundColor:Colors.card,borderColor:Colors.border,borderWidth:1,borderRadius:14,padding:12,marginVertical:5},
- row:{padding:14,borderBottomWidth:1,borderBottomColor:Colors.border}
+avatar:{alignItems:'center',justifyContent:'center',borderWidth:1,overflow:'hidden'},badge:{color:Colors.secondary,fontSize:11,fontWeight:'700'},badgeText:{color:'#fff',fontSize:11,fontWeight:'800'},unread:{minWidth:20,height:20,borderRadius:10,backgroundColor:Colors.primary,alignItems:'center',justifyContent:'center',paddingHorizontal:5},
+searchWrap:{flexDirection:'row',alignItems:'center',backgroundColor:Colors.searchBg,borderColor:Colors.divider,borderWidth:1,borderRadius:BorderRadius.full,paddingHorizontal:Spacing.md},searchIcon:{color:Colors.textMuted,fontSize:23,marginRight:6},search:{flex:1,color:Colors.textPrimary,paddingVertical:12,fontSize:15},
+storyWrap:{alignItems:'center',width:68},storyRing:{borderWidth:2,borderColor:Colors.primary,alignItems:'center',justifyContent:'center'},storyAvatar:{backgroundColor:Colors.surfaceRaised,alignItems:'center',justifyContent:'center'},storyInitial:{color:Colors.textPrimary,fontWeight:'800',fontSize:18},storyOnline:{position:'absolute',width:12,height:12,borderRadius:6,right:0,bottom:1,backgroundColor:Colors.online,borderWidth:2,borderColor:Colors.background},storyLabel:{color:Colors.textSecondary,fontSize:10,marginTop:5,maxWidth:64},
+tabs:{flexDirection:'row',justifyContent:'space-around',paddingTop:8,paddingBottom:10,backgroundColor:Colors.tabBar,borderTopWidth:1,borderTopColor:Colors.divider},tabButton:{flex:1,alignItems:'center',justifyContent:'center',minHeight:44,gap:2},tabIcon:{color:Colors.textMuted,fontSize:17},tabIconActive:{color:Colors.primary},tab:{color:Colors.textMuted,fontSize:10,fontWeight:'600'},tabActive:{color:Colors.primary,fontWeight:'800'},
+bubble:{maxWidth:'85%',padding:12,borderRadius:16,marginVertical:4},own:{alignSelf:'flex-end',backgroundColor:Colors.outgoing,borderBottomRightRadius:5},incoming:{alignSelf:'flex-start',backgroundColor:Colors.incoming,borderBottomLeftRadius:5},body:{color:Colors.textPrimary,fontSize:14,lineHeight:21},meta:{color:Colors.textMuted,fontSize:11,marginTop:5},date:{color:Colors.textMuted,textAlign:'center',padding:8,fontSize:11,fontWeight:'700'},
+notice:{color:Colors.textSecondary,fontSize:11,padding:10,lineHeight:17,backgroundColor:Colors.surface,borderRadius:12,overflow:'hidden'},card:{backgroundColor:Colors.card,borderColor:Colors.border,borderWidth:1,borderRadius:16,padding:14,marginVertical:5},postCard:{backgroundColor:Colors.card,borderColor:Colors.border,borderWidth:1,borderRadius:16,padding:16,marginVertical:5},postMeta:{color:Colors.textMuted,fontSize:11,marginBottom:8},postTitle:{color:Colors.textPrimary,fontWeight:'800',fontSize:16,marginBottom:7},postActions:{flexDirection:'row',gap:18,borderTopWidth:1,borderTopColor:Colors.divider,marginTop:12,paddingTop:10},postAction:{color:Colors.textSecondary,fontSize:12,fontWeight:'700'},
+row:{flexDirection:'row',alignItems:'center',padding:14,borderBottomWidth:1,borderBottomColor:Colors.border,minHeight:60},rowIcon:{width:32,color:Colors.textSecondary,fontSize:17},rowCopy:{flex:1},chevron:{color:Colors.textMuted,fontSize:22,marginLeft:8}
 });

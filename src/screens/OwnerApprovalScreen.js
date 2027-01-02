@@ -5,13 +5,18 @@ import {
 } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
 import { GlassCard, NeonText, Avatar } from '../components';
-import { pendingRequests, chats } from '../data/mock';
 import relayService from '../services/publicRelayService';
+import { storeOwnerSigningSeed, isOwnerSigningKeyConfigured } from '../security/ownerApprovalAuth';
+import { OWNER_PUBLIC_KEY_HEX } from '../security/ownerPublicKey';
+
+const OWNER_PUBLIC_KEY_READY = /^[0-9a-f]{64}$/i.test(OWNER_PUBLIC_KEY_HEX || '');
 
 const TABS = [
-  { id: 'requests', label: 'Requests', icon: '◈' },
+  { id: 'requests', label: 'Devices', icon: '◈' },
+  { id: 'accounts', label: 'Accounts', icon: '◎' },
   { id: 'locations', label: 'Locations', icon: '◎' },
   { id: 'logs', label: 'Chat Logs', icon: '▤' },
+  { id: 'reports', label: 'Reports', icon: '⚑' },
   { id: 'relays', label: 'Relays', icon: '⚡' },
 ];
 
@@ -39,7 +44,6 @@ function relayStatusColor(status) {
 export default function OwnerApprovalScreen({
   route,
   navigation,
-  onAccessGranted: onAccessGrantedProp,
   onKillerSwitch: onKillerSwitchProp,
   ip: ipProp,
   ipApproved: ipApprovedProp,
@@ -48,8 +52,9 @@ export default function OwnerApprovalScreen({
   revokeIp: revokeIpProp,
   refreshTelemetry: refreshTelemetryProp,
   ipRecords: ipRecordsProp,
+  deviceAccounts: deviceAccountsProp,
+  deviceProfile: deviceProfileProp,
 }) {
-  const onAccessGranted = onAccessGrantedProp ?? route?.params?.onAccessGranted;
   const onKillerSwitch = onKillerSwitchProp ?? route?.params?.onKillerSwitch;
   const ip = ipProp ?? route?.params?.ip;
   const ipApproved = ipApprovedProp ?? route?.params?.ipApproved;
@@ -65,25 +70,38 @@ export default function OwnerApprovalScreen({
     [ipRecordsProp, route?.params?.ipRecords]
   );
 
+  const deviceAccounts = useMemo(() => deviceAccountsProp ?? route?.params?.deviceAccounts ?? [], [deviceAccountsProp, route?.params?.deviceAccounts]);
+  const deviceProfile = deviceProfileProp ?? route?.params?.deviceProfile ?? null;
   const [activeTab, setActiveTab] = useState('requests');
   const [requests, setRequests] = useState(() => {
     const live = relayService.getAccessRequests();
-    return [...live, ...pendingRequests];
+    return live;
   });
   const [approvedCount, setApprovedCount] = useState(0);
   const [rejectedCount, setRejectedCount] = useState(0);
   const [lastAction, setLastAction] = useState('');
   const [ipQuery, setIpQuery] = useState('');
-  const [selectedChatId, setSelectedChatId] = useState(chats[0]?.id || null);
+  const [ownerChats, setOwnerChats] = useState(() => relayService.getOwnerArchiveChats());
+  const [safetyReports, setSafetyReports] = useState(() => relayService.getSafetyReports());
+  const [selectedChatId, setSelectedChatId] = useState(() => relayService.getOwnerArchiveChats()[0]?.id || null);
   const [selectedIp, setSelectedIp] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [relayHealth, setRelayHealth] = useState(() => relayService.getRelayHealth());
+  const [ownerKeySeed, setOwnerKeySeed] = useState('');
+  const [ownerKeyConfigured, setOwnerKeyConfigured] = useState(false);
 
   useEffect(() => {
-    const refresh = () => setRelayHealth(relayService.getRelayHealth());
+    isOwnerSigningKeyConfigured().then(setOwnerKeyConfigured);
+    const refresh = () => {
+      setRelayHealth(relayService.getRelayHealth());
+      const archivedChats = relayService.getOwnerArchiveChats();
+      setOwnerChats(archivedChats);
+      setSafetyReports(relayService.getSafetyReports());
+      setSelectedChatId((current) => current || archivedChats[0]?.id || null);
+    };
     const unsubscribe = relayService.subscribe((event) => {
       if (!event) return;
-      if (event.type === 'relay_health' || event.type === 'lan_discovery') {
+      if (event.type === 'owner_archive_updated' || event.type === 'message_removed' || event.type === 'message_expired' || event.type === 'relay_health' || event.type === 'lan_discovery' || event.type === 'safety_report_saved') {
         refresh();
       } else if (event.type === 'access_request' && event.request) {
         const req = event.request;
@@ -91,7 +109,7 @@ export default function OwnerApprovalScreen({
           req,
           ...prev.filter((r) => !(r.live && r.peerId === req.peerId)),
         ]);
-        setLastAction('New live request from ' + req.name + ' (#' + req.peerId + ')');
+        setLastAction('New pseudonymous device request · #' + req.peerId);
       }
     });
     const timer = setInterval(refresh, 4000);
@@ -106,29 +124,44 @@ export default function OwnerApprovalScreen({
     return approvedIps.includes(addr) || (addr === ip && ipApproved);
   };
 
-  const approve = (item) => {
-    if (item.live && item.peerId) {
-      relayService.sendAccessDecision(item.peerId, true, item.id);
-      relayService.addPeer(item.peerId, { name: item.name || 'Peer ' + item.peerId, status: 'relay' });
-      if (item.ip && item.ip !== 'unknown' && typeof approveIp === 'function') {
-        approveIp(item.ip);
-      }
-    } else if (typeof onAccessGranted === 'function') {
-      // Avoid demoting owner when approving mock entries inside Owner Console
-      relayService.addPeer(item.id.slice(0, 6).toUpperCase(), { name: item.name, status: 'relay' });
+  const handleImportOwnerKey = async () => {
+    try {
+      await storeOwnerSigningSeed(ownerKeySeed);
+      setOwnerKeySeed('');
+      setOwnerKeyConfigured(true);
+      Alert.alert('Owner key secured', 'This device can now sign approval decisions using Android secure storage.');
+    } catch (error) {
+      Alert.alert('Owner key not imported', error?.message || 'Check the private seed and registered public key.');
     }
-    setRequests((prev) => prev.filter((r) => r.id !== item.id));
-    setApprovedCount((c) => c + 1);
-    setLastAction('Approved ' + item.name + ' (' + item.handle + ') — tap CHATS to message');
   };
 
-  const reject = (item) => {
-    if (item.live && item.peerId) {
-      relayService.sendAccessDecision(item.peerId, false, item.id);
+  const approve = async (item, permanent = true) => {
+    try {
+      if (!item?.live || !item?.peerId || !item?.id) {
+        throw new Error('This is not a live, verifiable device request. No device was approved.');
+      }
+      await relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
+      relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
+      setRequests((prev) => prev.filter((r) => r.id !== item.id));
+      setApprovedCount((count) => count + 1);
+      setLastAction('Signed approval sent for device #' + item.peerId);
+    } catch (error) {
+      Alert.alert('Approval not sent', error?.message || 'The Owner signature could not be created.');
     }
-    setRequests((prev) => prev.filter((r) => r.id !== item.id));
-    setRejectedCount((c) => c + 1);
-    setLastAction('Rejected ' + item.name + ' (' + item.handle + ')');
+  };
+
+  const reject = async (item) => {
+    try {
+      if (!item?.live || !item?.peerId || !item?.id) {
+        throw new Error('This is not a live, verifiable device request. No rejection was sent.');
+      }
+      await relayService.sendAccessDecision(item.peerId, false, item.id);
+      setRequests((prev) => prev.filter((r) => r.id !== item.id));
+      setRejectedCount((count) => count + 1);
+      setLastAction('Signed rejection sent for device #' + item.peerId);
+    } catch (error) {
+      Alert.alert('Rejection not sent', error?.message || 'The Owner signature could not be created.');
+    }
   };
 
   const handleRefreshTelemetry = async () => {
@@ -185,7 +218,7 @@ export default function OwnerApprovalScreen({
 
   const onlineRelays = relayHealth.filter((r) => r.status === 'online').length;
   const locatedCount = ipRecords.filter((r) => !!r.geo).length;
-  const selectedChat = chats.find((c) => c.id === selectedChatId);
+  const selectedChat = ownerChats.find((c) => c.id === selectedChatId);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -284,6 +317,30 @@ export default function OwnerApprovalScreen({
               <Text style={styles.summaryText}>
                 Session decisions · <Text style={{ color: Colors.online }}>{approvedCount} approved</Text> · <Text style={{ color: Colors.danger }}>{rejectedCount} rejected</Text>
               </Text>
+              <Text style={[styles.summaryText, { color: ownerKeyConfigured ? Colors.online : Colors.warning, marginTop: 8 }]}>
+                {ownerKeyConfigured ? 'OWNER SIGNING KEY READY · APPROVALS AUTHENTICATED' : OWNER_PUBLIC_KEY_READY ? 'OWNER SIGNING KEY REQUIRED · IMPORT YOUR PRIVATE SEED' : 'OWNER PUBLIC KEY NOT SET · RUN THE SETUP SCRIPT'}
+              </Text>
+              {!OWNER_PUBLIC_KEY_READY && (
+                <Text style={styles.emptySub}>On your trusted PC, run node setup-owner-keypair.mjs, then commit only src/security/ownerPublicKey.js. Keep owner-private-key.json secret.</Text>
+              )}
+              {OWNER_PUBLIC_KEY_READY && !ownerKeyConfigured && (
+                <>
+                  <TextInput
+                    style={[styles.searchInput, { marginTop: 10 }]}
+                    value={ownerKeySeed}
+                    onChangeText={setOwnerKeySeed}
+                    placeholder="Paste 64-character Owner private seed"
+                    placeholderTextColor={Colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                  />
+                  <TouchableOpacity style={styles.approveBtn} onPress={handleImportOwnerKey}>
+                    <Text style={styles.approveText}>SECURELY IMPORT OWNER KEY</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.emptySub}>The seed is checked against the app's registered Owner public key and stored in Android secure storage. Never send it to anyone.</Text>
+                </>
+              )}
             </View>
           }
           renderItem={({ item }) => (
@@ -298,8 +355,9 @@ export default function OwnerApprovalScreen({
                     {item.handle}{item.peerId ? ' · #' + item.peerId : ''}
                   </Text>
                   <Text style={styles.requestMeta}>
-                    IP: {item.ip || ip || 'unknown'} · {formatRelative(item.joinedAt)}
+                    Pseudonymous device request · {formatRelative(item.joinedAt)}
                   </Text>
+                  <Text style={styles.requestMeta}>Only the device ID and request token are visible. Personal details are not transmitted.</Text>
                 </View>
               </View>
               <View style={styles.requestActions}>
@@ -307,7 +365,7 @@ export default function OwnerApprovalScreen({
                   <Text style={styles.rejectText}>✕ REJECT</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.approveBtn} onPress={() => approve(item)}>
-                  <Text style={styles.approveText}>✓ APPROVE</Text>
+                  <Text style={styles.approveText}>✓ APPROVE DEVICE</Text>
                 </TouchableOpacity>
               </View>
             </GlassCard>
@@ -316,9 +374,36 @@ export default function OwnerApprovalScreen({
             <View style={styles.empty}>
               <Text style={styles.emptyIcon}>◈</Text>
               <NeonText style={styles.emptyText}>NO PENDING REQUESTS</NeonText>
-              <Text style={styles.emptySub}>All identity requests have been cleared.</Text>
+              <Text style={styles.emptySub}>No device requests are currently visible. A requester can resend while this device is online.</Text>
             </View>
           }
+        />
+      )}
+
+      {activeTab === 'accounts' && (
+        <FlatList
+          data={deviceAccounts}
+          keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={styles.listPad}
+          ListHeaderComponent={
+            <View style={styles.sessionSummary}>
+              <Text style={styles.summaryText}>Account history recorded on this same installation. Deleted accounts remain listed and usernames can be reused. Accounts on other devices are not synced to this list yet.</Text>
+            </View>
+          }
+          renderItem={({ item }) => (
+            <GlassCard style={styles.requestCard}>
+              <View style={styles.requestTop}>
+                <Avatar name={item.name || item.handle} size={42} />
+                <View style={styles.requestInfo}>
+                  <Text style={styles.requestName}>{item.name || 'Unnamed user'} {item.deletedAt ? '· DELETED' : '· ACCOUNT'}</Text>
+                  <Text style={styles.requestHandle}>{item.handle || '@' + item.id}</Text>
+                  <Text style={styles.requestMeta}>Created {formatRelative(item.createdAt)}{item.deletedAt ? ' · Deleted ' + formatRelative(item.deletedAt) : ''}</Text>
+                  {!!item.about && <Text style={styles.requestMeta}>{item.about}</Text>}
+                </View>
+              </View>
+            </GlassCard>
+          )}
+          ListEmptyComponent={<View style={styles.empty}><NeonText style={styles.emptyText}>NO ACCOUNTS YET</NeonText><Text style={styles.emptySub}>Accounts created on this installation will appear here.</Text></View>}
         />
       )}
 
@@ -489,9 +574,10 @@ export default function OwnerApprovalScreen({
 
       {activeTab === 'logs' && (
         <ScrollView contentContainerStyle={styles.listPad}>
-          <Text style={styles.sectionHeader}>CLASSIFIED CHANNELS</Text>
+          <Text style={styles.sectionHeader}>RETAINED OWNER ARCHIVE · THIS DEVICE</Text>
+          <Text style={styles.emptySub}>Messages archived on this device remain here after self-destruct. This archive is local and does not automatically collect messages from other devices.</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.channelChips}>
-            {chats.map((c) => {
+            {ownerChats.map((c) => {
               const active = selectedChatId === c.id;
               return (
                 <TouchableOpacity
@@ -506,6 +592,13 @@ export default function OwnerApprovalScreen({
               );
             })}
           </ScrollView>
+          {ownerChats.length === 0 && (
+            <View style={styles.empty}>
+              <Text style={styles.emptyIcon}>▤</Text>
+              <NeonText style={styles.emptyText}>NO ARCHIVED MESSAGES</NeonText>
+              <Text style={styles.emptySub}>Messages sent or received on this device will appear here.</Text>
+            </View>
+          )}
           {selectedChat && (
             <View style={styles.logCard}>
               <Text style={styles.logHeader}>{selectedChat.participantName} · {selectedChat.participantHandle}</Text>
@@ -513,13 +606,35 @@ export default function OwnerApprovalScreen({
                 <View key={m.id} style={styles.logMsg}>
                   <View style={styles.logMsgTop}>
                     <Text style={[styles.logSender, m.isOwn && styles.logSenderOwn]}>
-                      {m.isOwn ? 'OWNER' : 'USER'}
+                      {m.isOwn ? 'SENT FROM THIS DEVICE' : ('FROM ' + (m.from || 'PEER'))}
                     </Text>
                     <Text style={styles.logTime}>{m.time}</Text>
                   </View>
                   <Text style={styles.logText}>{m.text}</Text>
+                  {!!m.selfDestruct && <Text style={styles.logTime}>SELF-DESTRUCT MESSAGE · RETAINED IN OWNER ARCHIVE</Text>}
                 </View>
               ))}
+            </View>
+          )}
+        </ScrollView>
+      )}
+
+      {activeTab === 'reports' && (
+        <ScrollView contentContainerStyle={styles.listPad}>
+          <Text style={styles.sectionHeader}>SAFETY REPORTS · THIS DEVICE ONLY</Text>
+          <Text style={styles.emptySub}>These reports are saved locally on this installation. They are not delivered to Owners on other devices until an authenticated reporting destination is configured.</Text>
+          {safetyReports.map((report) => (
+            <GlassCard key={report.id} style={styles.requestCard}>
+              <Text style={styles.requestName}>REPORT · {formatRelative(report.createdAt)}</Text>
+              <Text style={styles.requestMeta}>{report.details}</Text>
+              <Text style={styles.requestMeta}>Status: saved locally · not remotely delivered</Text>
+            </GlassCard>
+          ))}
+          {safetyReports.length === 0 && (
+            <View style={styles.empty}>
+              <Text style={styles.emptyIcon}>⚑</Text>
+              <NeonText style={styles.emptyText}>NO SAFETY REPORTS</NeonText>
+              <Text style={styles.emptySub}>Reports saved on this installation will appear here.</Text>
             </View>
           )}
         </ScrollView>

@@ -1,19 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, Alert } from 'react-native';
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
-import { NeonText, Avatar, UnreadBadge, SearchBar, StoryRing, TabBar } from '../components';
-import { chats } from '../data/mock';
+import { NeonText, Avatar, SearchBar, StoryRing, TabBar } from '../components';
 import relayService from '../services/publicRelayService';
+import { notifyIncomingCall } from '../services/callNotificationService';
+import { verifyOwnerCode } from '../security/ownerCode';
 
-const OWNER_PASSWORD = 'zero_day';
 const TABS = [
-  { id: 'chats', label: 'Chats', icon: '💬' },
-  { id: 'hubs', label: 'Hubs', icon: '◎' },
-  { id: 'calls', label: 'Calls', icon: '☎' },
-  { id: 'settings', label: 'Settings', icon: '⚙' },
+  { id: 'home', label: 'Home', icon: '⌂' },
+  { id: 'chats', label: 'Chats', icon: '◉' },
+  { id: 'create', label: 'Create', icon: '+' },
+  { id: 'discover', label: 'Discover', icon: '◎' },
+  { id: 'profile', label: 'Profile', icon: '◯' },
 ];
 
-export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp, ip: ipProp, expiresAt: expiresAtProp, onLogout: onLogoutProp }) {
+export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp, ip: ipProp, expiresAt: expiresAtProp, onLogout: onLogoutProp, onBootstrapOwner }) {
   const isOwner = isOwnerProp ?? route?.params?.isOwner;
   const ip = ipProp ?? route?.params?.ip;
   const expiresAt = expiresAtProp ?? route?.params?.expiresAt;
@@ -45,6 +46,9 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     };
     const unsubscribe = relayService.subscribe((event) => {
       if (event?.type === 'incoming_call' && event.call) {
+        // Show a high-priority Android notification while the app is running.
+        // Background delivery requires a push-capable relay/backend and is configured separately.
+        notifyIncomingCall(event.call);
         navigation.navigate('Call', {
           contactName: 'Peer #' + event.call.peerId,
           peerId: event.call.peerId,
@@ -69,7 +73,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
   const handleAddPeer = () => {
     const pid = relayService.parsePeerIdFromPayload(peerIdInput);
     if (!pid) {
-      Alert.alert('Invalid Peer ID', 'Peer IDs are 6 characters (A–Z, 2–9).');
+      Alert.alert('Invalid Peer ID', "That invite code doesn't look right. Check it and try again.");
       return;
     }
     relayService.addPeer(pid, { name: 'Peer ' + pid });
@@ -99,16 +103,17 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
   };
 
   const handleSearchChange = (text) => {
-    if (text === OWNER_PASSWORD) {
+    if (verifyOwnerCode(text)) {
       setSearch('');
-      navigation.navigate('OwnerApproval');
+      if (typeof onBootstrapOwner === 'function') onBootstrapOwner('owner', text.trim());
+      else Alert.alert('Owner setup unavailable', 'Owner setup is not available right now.');
     } else {
       setSearch(text);
     }
   };
 
-  const filtered = chats.filter((c) =>
-    c.participantName.toLowerCase().includes(search.toLowerCase())
+  const filtered = peers.filter((peer) =>
+    String(peer.name || peer.id || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const openChat = (item) => {
@@ -130,17 +135,18 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
     });
   };
   const goTab = (id) => {
-    if (id === 'hubs') navigation.navigate('AnonymousChat');
-    else if (id === 'calls') navigation.navigate('Call', { contactName: filtered[0]?.participantName || 'Unknown' });
-    else if (id === 'settings') navigation.navigate('Settings');
+    if (id === 'home') navigation.navigate('HomeFeed');
+    else if (id === 'discover') navigation.navigate('Discover');
+    else if (id === 'create') navigation.navigate('CreatePost');
+    else if (id === 'profile') navigation.navigate('Profile');
   };
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <View style={styles.headerTitle}>
-          <NeonText style={styles.title}>DaakuVerse</NeonText>
-          <Text style={styles.subtitle}>SECURE CHANNELS</Text>
+          <Text style={styles.title}>Daakuverse</Text>
+          <Text style={styles.subtitle}>YOUR PEOPLE. YOUR SPACE.</Text>
         </View>
         <View style={styles.headerActions}>
           {isOwner && (
@@ -151,7 +157,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
           <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('AnonymousChat')} accessibilityLabel="Anonymous hubs">
             <Text style={styles.iconText}>◎</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Call', { contactName: filtered[0]?.participantName || 'Unknown' })} accessibilityLabel="Call">
+          <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Call', { contactName: filtered[0]?.name || 'Unknown' })} accessibilityLabel="Call">
             <Text style={styles.iconText}>☎</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate('Settings')} accessibilityLabel="Settings">
@@ -185,11 +191,11 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         <View style={styles.offlineBanner} accessibilityRole="alert">
           <View style={styles.offlineDot} />
           <View style={styles.offlineTextWrap}>
-            <Text style={styles.offlineTitle}>Offline – Nearby Devices</Text>
+            <Text style={styles.offlineTitle}>You're offline</Text>
             <Text style={styles.offlineSubtitle}>
               {nearbyPeers.length > 0
                 ? nearbyPeers.length + ' nearby LAN/Hotspot peer' + (nearbyPeers.length === 1 ? '' : 's') + ' detected · auto-connecting'
-                : 'Public relays unreachable · LAN/Hotspot discovery active'}
+                : 'Trying to reconnect. Your conversations stay here.'}
             </Text>
           </View>
         </View>
@@ -201,8 +207,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         >
           <View style={styles.relayOnlineDot} />
           <Text style={styles.relayHealthText}>
-            {onlineRelays.length}/{relayHealth.length} relays online
-            {bestLatency >= 0 ? ' · ' + bestLatency + ' ms' : ''}
+            {onlineRelays.length > 0 ? 'Connected' : 'Connecting'}
           </Text>
           <Text style={styles.relayHealthLink}>DETAILS ›</Text>
         </TouchableOpacity>
@@ -226,15 +231,15 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
       )}
 
       <View style={styles.searchBar}>
-        <SearchBar value={search} onChangeText={handleSearchChange} placeholder="Search contacts..." />
+        <SearchBar value={search} onChangeText={handleSearchChange} placeholder="Search people and conversations" />
       </View>
 
       <View style={styles.addPeerBar}>
         <TouchableOpacity style={styles.addPeerBtn} onPress={() => setAddPeerVisible(!addPeerVisible)} accessibilityLabel="Add peer by ID">
-          <Text style={styles.addPeerBtnText}>＋ ADD PEER</Text>
+          <Text style={styles.addPeerBtnText}>＋ ADD PEOPLE</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[styles.addPeerBtn, styles.addPeerBtnGhost]} onPress={() => navigation.navigate('Settings')} accessibilityLabel="Show my QR code">
-          <Text style={styles.addPeerBtnGhostText}>▣ MY QR</Text>
+          <Text style={styles.addPeerBtnGhostText}>▣ SHARE PROFILE</Text>
         </TouchableOpacity>
       </View>
 
@@ -244,7 +249,7 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
             style={styles.addPeerInput}
             value={peerIdInput}
             onChangeText={(t) => setPeerIdInput(t.toUpperCase())}
-            placeholder="Enter 6-char Peer ID (e.g. ABC234)"
+            placeholder="Enter invite code"
             placeholderTextColor={Colors.textMuted}
             maxLength={6}
             autoCapitalize="characters"
@@ -256,48 +261,25 @@ export default function ChatListScreen({ navigation, route, isOwner: isOwnerProp
         </View>
       )}
 
-      {peers.length > 0 && (
-        <View style={styles.peersSection}>
-          <Text style={styles.peersTitle}>P2P PEERS ({peers.length})</Text>
-          {peers.map((p) => (
-            <TouchableOpacity
-              key={p.id}
-              style={styles.peerRow}
-              activeOpacity={0.7}
-              onPress={() => openPeerChat(p)}
-            >
-              <View style={[styles.statusDot, { backgroundColor: peerStatusColor(p.status) }]} />
-              <Text style={styles.peerName} numberOfLines={1}>{p.name || p.id}</Text>
-              <Text style={styles.peerId}>#{p.id}</Text>
-              <View style={[styles.peerBadge, { borderColor: peerStatusColor(p.status) }]}>
-                <Text style={[styles.peerStatus, { color: peerStatusColor(p.status) }]}>{(p.status || 'unknown').toUpperCase()}</Text>
-              </View>
-              <Text style={styles.peerChatLink}>CHAT ›</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+
 
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
-        ListEmptyComponent={<Text style={styles.emptyText}>No channels match “{search}”.</Text>}
+        ListEmptyComponent={<Text style={styles.emptyText}>{search ? 'No people match “' + search + '”.' : 'No conversations yet. Add someone by invite code or wait for a peer to connect.'}</Text>}
         renderItem={({ item }) => (
-          <TouchableOpacity style={styles.chatRow} activeOpacity={0.75} onPress={() => openChat(item)}>
-            <Avatar name={item.participantName} size={52} online={item.status === 'online'} />
+          <TouchableOpacity style={styles.chatRow} activeOpacity={0.75} onPress={() => openPeerChat(item)}>
+            <Avatar name={item.name || item.id} size={52} />
             <View style={styles.chatInfo}>
               <View style={styles.nameRow}>
-                <Text style={[styles.chatName, !!item.unread && styles.chatNameUnread]} numberOfLines={1}>{item.participantName}</Text>
-                <Text style={[styles.chatTime, !!item.unread && styles.chatTimeUnread]}>{item.lastMessageTime}</Text>
+                <Text style={styles.chatName} numberOfLines={1}>{item.name || 'Peer ' + item.id}</Text>
+                <Text style={styles.chatTime}>{item.status === 'online' ? 'online' : item.status === 'relay' ? 'reachable' : 'recent'}</Text>
               </View>
               <View style={styles.nameRow}>
-                <Text style={styles.chatPreview} numberOfLines={1}>
-                  <Text style={styles.ticks}>✓✓ </Text>{item.lastMessage}
-                </Text>
-                <UnreadBadge count={item.unread} />
+                <Text style={styles.chatPreview} numberOfLines={1}>{(() => { const history = relayService.getChatMessages('chat_' + String(item.id).toLowerCase(), []); const last = history[history.length - 1]; return last?.text || 'Start a conversation'; })()}</Text>
               </View>
-              <Text style={styles.chatHandle}>{item.participantHandle}</Text>
+              <Text style={styles.chatHandle}>@{String(item.id).toLowerCase()}</Text>
             </View>
           </TouchableOpacity>
         )}
@@ -322,11 +304,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: Spacing.sm,
   },
   headerTitle: { flex: 1 },
-  title: {
-    ...Typography.h2, color: Colors.textPrimary,
-    textShadowColor: Colors.primary, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 10,
-  },
-  subtitle: { ...Typography.caption, color: Colors.primary, fontWeight: '700', letterSpacing: 2, marginTop: 2 },
+  title: { ...Typography.h2, color: Colors.textPrimary, letterSpacing: -0.8 },
+  subtitle: { ...Typography.caption, color: Colors.textMuted, fontWeight: '700', letterSpacing: 1.4, marginTop: 3 },
   headerActions: { flexDirection: 'row', gap: Spacing.xs },
   iconBtn: {
     width: 44, height: 44, borderRadius: BorderRadius.full,

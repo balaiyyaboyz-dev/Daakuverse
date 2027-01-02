@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput 
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, SectionListRow } from '../components';
 import QrCode from '../components/QrCode';
-import { approvedUsers, blockedContacts, chats } from '../data/mock';
+import { approvedUsers, chats } from '../data/mock';
 import relayService from '../services/publicRelayService';
 
 function relayStatusColor(status) {
@@ -22,7 +22,7 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
   const onBlock = onBlockProp ?? route?.params?.onBlock;
   const onReport = onReportProp ?? route?.params?.onReport;
   const onDeleteAccount = onDeleteAccountProp ?? route?.params?.onDeleteAccount;
-  const [blocked, setBlocked] = useState(userId ? blockedContacts[userId] || [] : []);
+  const [blocked, setBlocked] = useState(() => relayService.getBlockedPeers().map((item) => item.id));
   const [reportText, setReportText] = useState('');
   const [peerId, setPeerId] = useState(() => relayService.getPeerId());
   const [qrPayload, setQrPayload] = useState(() => relayService.getShareablePayload());
@@ -31,6 +31,15 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
   const [exportedKey, setExportedKey] = useState('');
   const [importVisible, setImportVisible] = useState(false);
   const [importInput, setImportInput] = useState('');
+
+  useEffect(() => {
+    const unsubscribeBlocked = relayService.subscribe((event) => {
+      if (event?.type === 'blocked_peers_updated') {
+        setBlocked(relayService.getBlockedPeers().map((item) => item.id));
+      }
+    });
+    return unsubscribeBlocked;
+  }, []);
 
   useEffect(() => {
     const refresh = () => {
@@ -85,8 +94,7 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
 
   const handleBlock = (contactId) => {
     if (typeof onBlock === 'function') onBlock(contactId);
-    setBlocked((prev) => (prev.includes(contactId) ? prev : [...prev, contactId]));
-    Alert.alert('Contact blocked');
+    setBlocked(relayService.getBlockedPeers().map((item) => item.id));
   };
 
   const handleDelete = () => {
@@ -109,7 +117,7 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
     setReportText('');
   };
 
-  const firstContact = approvedUsers[0];
+  const firstContact = relayService.getPeers()[0];
 
   return (
     <View style={styles.container}>
@@ -144,15 +152,15 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>MY PEER IDENTITY & QR</Text>
+        <Text style={styles.sectionTitle}>MY PROFILE & INVITE QR</Text>
         <View style={styles.identityCard}>
-          <Text style={styles.peerIdLabel}>6-CHARACTER PEER ID</Text>
+          <Text style={styles.peerIdLabel}>YOUR INVITE CODE</Text>
           <NeonText style={styles.peerIdValue}>{peerId}</NeonText>
           <View style={styles.qrFrame}>
             <QrCode value={qrPayload || peerId} size={172} />
           </View>
           <Text style={styles.qrHint}>
-            Scan this QR code or share #{peerId} to connect directly without a server.
+            Share this QR code or invite code so people can find you.
           </Text>
           <View style={styles.keyBtnRow}>
             <TouchableOpacity style={styles.keyBtn} onPress={handleExportKey} accessibilityLabel="Export account key">
@@ -198,46 +206,13 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
           )}
         </View>
 
-        <Text style={styles.sectionTitle}>RELAY HEALTH ({onlineCount}/{relayHealth.length} ONLINE)</Text>
-        <View style={styles.group}>
-          <View style={styles.efficiencyBar}>
-            <Text style={styles.efficiencyTitle}>
-              SMART ROUTING · {dataStats.primaryRelay ? 'PRIMARY: ' + dataStats.primaryRelay.toUpperCase() : 'OFFLINE QUEUE'}
-            </Text>
-            <Text style={styles.efficiencyMeta}>
-              Sent: {(dataStats.bytesSent / 1024).toFixed(1)} KB · Saved: {(dataStats.bytesSavedBySmartRouting / 1024).toFixed(1)} KB · Failovers: {dataStats.failovers}
-              {dataStats.pendingOutbox > 0 ? ' · Outbox: ' + dataStats.pendingOutbox : ''}
-            </Text>
-          </View>
-          {relayHealth.map((relay, idx) => (
-            <View key={relay.url}>
-              <View style={styles.relayRow}>
-                <View style={[styles.relayDot, { backgroundColor: relayStatusColor(relay.status) }]} />
-                <View style={styles.relayInfo}>
-                  <Text style={styles.relayLabel}>{relay.label}</Text>
-                  <Text style={styles.relayUrl} numberOfLines={1}>{relay.url}</Text>
-                </View>
-                <View style={styles.relayMetrics}>
-                  <Text style={[styles.relayStatus, { color: relayStatusColor(relay.status) }]}>
-                    {(relay.status || 'unknown').toUpperCase()}
-                  </Text>
-                  <Text style={styles.relayLatency}>
-                    {relay.latencyMs >= 0 ? relay.latencyMs + ' ms' : '—'}
-                  </Text>
-                </View>
-              </View>
-              {idx < relayHealth.length - 1 && <View style={styles.relayDivider} />}
-            </View>
-          ))}
-        </View>
-
         <Text style={styles.sectionTitle}>PRIVACY</Text>
         <View style={styles.group}>
           <SectionListRow
             icon="⛔"
             title="Block Contact"
-            subtitle={firstContact ? 'Prevent ' + firstContact.name + ' from messaging you' : 'Prevent a contact from messaging you'}
-            onPress={() => handleBlock(firstContact ? firstContact.id : 'user_1')}
+            subtitle={firstContact ? 'Prevent ' + firstContact.name + ' from messaging you' : 'Add a person before blocking them'}
+            onPress={() => firstContact ? handleBlock(firstContact.id) : Alert.alert('No contacts yet', 'Add a person to Daakuverse before blocking them.')}
           />
           <View style={styles.rowDivider} />
           <SectionListRow
@@ -253,14 +228,14 @@ export default function SettingsScreen({ route, navigation, userId: userIdProp, 
           {blocked.length === 0 ? (
             <Text style={styles.emptyText}>No blocked contacts</Text>
           ) : blocked.map((item) => {
-            const contact = approvedUsers.find((u) => u.id === item);
+            const contact = relayService.getBlockedPeers().find((u) => u.id === item);
             return (
               <SectionListRow
                 key={item}
                 icon="⛔"
-                title={contact ? contact.name : item}
-                subtitle={contact ? contact.handle : 'Blocked contact'}
-                showChevron={false}
+                title={contact?.name || item}
+                subtitle="Blocked on this device · tap to unblock"
+                onPress={() => relayService.unblockPeer(item)}
               />
             );
           })}

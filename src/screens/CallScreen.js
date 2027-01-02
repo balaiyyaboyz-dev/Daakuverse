@@ -1,8 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, SafeAreaView, Alert, PermissionsAndroid, Platform } from 'react-native';
+import { RTCView } from '@stream-io/react-native-webrtc';
+import InCallManager from 'react-native-incall-manager';
 import { Colors, Spacing, BorderRadius, Typography } from '../theme/colors';
 import { NeonText, Avatar, EncryptedBadge } from '../components';
 import relayService from '../services/publicRelayService';
+
+async function requestBluetoothAudioPermission() {
+  if (Platform.OS !== 'android' || Number(Platform.Version) < 31 ||
+      !PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT) return true;
+  try {
+    const result = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+      {
+        title: 'Bluetooth audio permission',
+        message: 'Daakuverse uses Bluetooth to route call audio to your connected headset.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Not now',
+      }
+    );
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
 
 function formatDuration(totalSeconds) {
   const m = Math.floor(totalSeconds / 60);
@@ -22,12 +43,14 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
   const [isRingingIncoming, setIsRingingIncoming] = useState(!!initialIncoming);
   const [isCalling, setIsCalling] = useState(!initialIncoming);
   const [isMuted, setIsMuted] = useState(false);
-  const [isSpeaker, setIsSpeaker] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState((initialIncoming?.mode || modeParam) === 'video');
   const [isVideo, setIsVideo] = useState((initialIncoming?.mode || modeParam) === 'video');
   const [transport, setTransport] = useState(() =>
     peerId ? relayService.getPeerTransport(peerId) : 'relay'
   );
   const [mediaReady, setMediaReady] = useState(false);
+  const [localStreamUrl, setLocalStreamUrl] = useState(null);
+  const [remoteStreamUrl, setRemoteStreamUrl] = useState(null);
   const [seconds, setSeconds] = useState(0);
   const [pulse] = useState(() => new Animated.Value(1));
   const activeCallRef = useRef(initialIncoming || null);
@@ -39,6 +62,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     closingRef.current = true;
     relayService.stopMediaStream(streamRef.current);
     streamRef.current = null;
+    try { InCallManager.stop(); } catch { /* native audio session may not be active */ }
     if (typeof onEnd === 'function') onEnd();
     else navigation.goBack();
   };
@@ -54,25 +78,49 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     return () => animation.stop();
   }, [pulse]);
 
-  // Attach local audio/video stream if supported and manage call signaling
+  // Request media only for outgoing calls here. Incoming calls must not
+  // activate the microphone/camera until the user explicitly accepts.
   useEffect(() => {
     let mounted = true;
     const setupCall = async () => {
+      if (initialIncoming) return;
+      if (!peerId) {
+        Alert.alert('Cannot start call', 'This chat does not have a verified peer ID.');
+        safeExit();
+        return;
+      }
+      // Refresh expiring TURN credentials before allocating the microphone
+      // and opening the native in-call audio session.
+      await relayService.ensureTurnIceServersFresh();
       const stream = await relayService.getLocalMediaStream({
         audio: true,
         video: isVideo,
       });
-      if (mounted) {
-        streamRef.current = stream;
-        setMediaReady(!!stream);
+      if (!mounted) {
+        relayService.stopMediaStream(stream);
+        return;
       }
+      if (!stream) {
+        Alert.alert('Media unavailable', 'Daakuverse could not access your microphone' + (isVideo ? ' and camera' : '') + '. Check app permissions and try again.');
+        safeExit();
+        return;
+      }
+      streamRef.current = stream;
+      await requestBluetoothAudioPermission();
+      try {
+        InCallManager.start({ media: isVideo ? 'video' : 'audio' });
+        InCallManager.setForceSpeakerphoneOn(isVideo);
+        setIsSpeakerOn(isVideo);
+      } catch (error) {
+        Alert.alert('Audio setup warning', 'The call audio route could not be initialized on this device.');
+      }
+      setMediaReady(true);
+      setLocalStreamUrl(stream?.toURL?.() || null);
 
-      if (!initialIncoming && !activeCallRef.current) {
-        const call = relayService.startCall(peerId || contactName, isVideo ? 'video' : 'voice');
-        if (mounted) {
-          activeCallRef.current = call;
-          setTransport(call.transport || 'relay');
-        }
+      if (!activeCallRef.current) {
+        const call = await relayService.startCallWithFreshIce(peerId, isVideo ? 'video' : 'voice');
+        activeCallRef.current = call;
+        setTransport(call.transport || 'relay');
       }
     };
     setupCall();
@@ -88,6 +136,8 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         setIsCalling(false);
         setIsVideo(event.call.mode === 'video');
         setTransport(event.call.transport || 'relay');
+      } else if (event.type === 'remote_stream' && (!peerId || event.peerId === peerId)) {
+        setRemoteStreamUrl(event.stream?.toURL?.() || null);
       } else if (event.type === 'call_signal' && event.signal) {
         const sig = event.signal;
         if (sig.action === 'accept') {
@@ -107,6 +157,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       unsubscribe();
       relayService.stopMediaStream(streamRef.current);
       streamRef.current = null;
+      try { InCallManager.stop(); } catch { /* native audio session may not be active */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -119,6 +170,16 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
     return () => clearInterval(t);
   }, [isCalling, isRingingIncoming]);
 
+  const toggleSpeaker = () => {
+    const next = !isSpeakerOn;
+    try {
+      InCallManager.setForceSpeakerphoneOn(next);
+      setIsSpeakerOn(next);
+    } catch {
+      Alert.alert('Audio route unavailable', 'Daakuverse could not change the speaker route on this device.');
+    }
+  };
+
   const toggleMute = () => {
     const next = !isMuted;
     setIsMuted(next);
@@ -127,16 +188,35 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
 
   const toggleVideo = async () => {
     const next = !isVideo;
-    setIsVideo(next);
-    const toggled = relayService.toggleMediaTrack(streamRef.current, 'video', next);
-    if (next && !toggled) {
-      const stream = await relayService.getLocalMediaStream({ audio: !isMuted, video: true });
-      if (stream) {
-        relayService.stopMediaStream(streamRef.current);
-        streamRef.current = stream;
-        setMediaReady(true);
-      }
+    if (!next) {
+      relayService.toggleMediaTrack(streamRef.current, 'video', false);
+      setIsVideo(false);
+      return;
     }
+
+    const existingVideo = relayService.toggleMediaTrack(streamRef.current, 'video', true);
+    if (existingVideo) {
+      setIsVideo(true);
+      return;
+    }
+
+    const stream = await relayService.getLocalMediaStream({ audio: true, video: true });
+    if (!stream) {
+      Alert.alert('Camera unavailable', 'Daakuverse could not access your camera. Check app permissions and try again.');
+      return;
+    }
+    relayService.stopMediaStream(streamRef.current);
+    streamRef.current = stream;
+    if (isMuted) relayService.toggleMediaTrack(stream, 'audio', false);
+    setMediaReady(true);
+    setIsVideo(true);
+    try {
+      InCallManager.start({ media: 'video' });
+      InCallManager.setForceSpeakerphoneOn(true);
+      setIsSpeakerOn(true);
+    } catch { /* keep current native audio route */ }
+    setLocalStreamUrl(stream?.toURL?.() || null);
+    relayService.attachLocalStreamToPeer(peerId || activeCallRef.current?.peerId, stream);
   };
 
   const acceptIncoming = async () => {
@@ -146,8 +226,22 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         audio: true,
         video: call.mode === 'video' || isVideo,
       });
+      if (!stream) {
+        Alert.alert('Media unavailable', 'Daakuverse could not access your microphone' + ((call.mode === 'video' || isVideo) ? ' and camera' : '') + '. Check app permissions before accepting.');
+        return;
+      }
       streamRef.current = stream;
-      setMediaReady(!!stream);
+      await requestBluetoothAudioPermission();
+      try {
+        InCallManager.start({ media: (call.mode === 'video' || isVideo) ? 'video' : 'audio' });
+        InCallManager.setForceSpeakerphoneOn((call.mode === 'video' || isVideo));
+        setIsSpeakerOn((call.mode === 'video' || isVideo));
+      } catch {
+        Alert.alert('Audio setup warning', 'The call audio route could not be initialized on this device.');
+      }
+      setMediaReady(true);
+      setLocalStreamUrl(stream?.toURL?.() || null);
+      relayService.attachLocalStreamToPeer(call.peerId || peerId, stream);
       const accepted = relayService.acceptCall(call.id, call.peerId || peerId, call.mode || (isVideo ? 'video' : 'voice'));
       activeCallRef.current = accepted;
       setTransport(accepted.transport || 'relay');
@@ -195,6 +289,16 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
         <Animated.View style={[styles.pulseRing, { transform: [{ scale: pulse }] }]}>
           <Avatar name={displayCaller} size={124} ring online={!isCalling && !isRingingIncoming} />
         </Animated.View>
+        {isVideo && (remoteStreamUrl || localStreamUrl) ? (
+          <View style={styles.videoStage}>
+            {remoteStreamUrl ? (
+              <RTCView streamURL={remoteStreamUrl} style={styles.remoteVideo} objectFit="cover" />
+            ) : (
+              <View style={[styles.remoteVideo, styles.videoPlaceholder]}><Text style={styles.videoPlaceholderText}>WAITING FOR VIDEO…</Text></View>
+            )}
+            {localStreamUrl ? <RTCView streamURL={localStreamUrl} style={styles.localVideo} objectFit="cover" mirror /> : null}
+          </View>
+        ) : null}
         <Text style={styles.contactName}>{displayCaller}</Text>
         <Text style={styles.contactStatus}>
           {isRingingIncoming
@@ -249,13 +353,13 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
           </View>
           <View style={styles.controlItem}>
             <TouchableOpacity
-              style={[styles.controlBtn, isSpeaker && styles.controlBtnActive]}
-              onPress={() => setIsSpeaker(!isSpeaker)}
-              accessibilityLabel={isSpeaker ? 'Earpiece' : 'Speaker'}
+              style={[styles.controlBtn, isSpeakerOn && styles.controlBtnActive]}
+              onPress={toggleSpeaker}
+              accessibilityLabel={isSpeakerOn ? 'Use earpiece' : 'Use speaker'}
             >
-              <Text style={styles.controlIcon}>{isSpeaker ? '🔊' : '🔈'}</Text>
+              <Text style={styles.controlIcon}>{isSpeakerOn ? '🔊' : '📞'}</Text>
             </TouchableOpacity>
-            <Text style={[styles.controlLabel, isSpeaker && styles.controlLabelActive]}>{isSpeaker ? 'HANDSET' : 'SPEAKER'}</Text>
+            <Text style={[styles.controlLabel, isSpeakerOn && styles.controlLabelActive]}>{isSpeakerOn ? 'SPEAKER' : 'EARPIECE'}</Text>
           </View>
           <View style={styles.controlItem}>
             <TouchableOpacity
@@ -295,6 +399,11 @@ const styles = StyleSheet.create({
   },
   spacer: { width: 44 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl },
+  videoStage: { width: '100%', height: 250, marginBottom: Spacing.lg, position: 'relative', borderRadius: 18, overflow: 'hidden', backgroundColor: '#050509' },
+  remoteVideo: { width: '100%', height: '100%' },
+  localVideo: { position: 'absolute', right: 10, top: 10, width: 88, height: 124, borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: Colors.primary },
+  videoPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.surfaceElevated },
+  videoPlaceholderText: { ...Typography.caption, color: Colors.textMuted, fontWeight: '700', letterSpacing: 1 },
   pulseRing: { alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.xl },
   contactName: { ...Typography.h1, color: Colors.textPrimary, textAlign: 'center', marginBottom: Spacing.xs },
   contactStatus: { ...Typography.body, color: Colors.textSecondary, fontWeight: '700', letterSpacing: 1, textAlign: 'center' },
