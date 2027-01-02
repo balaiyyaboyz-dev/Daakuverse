@@ -23,7 +23,6 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
   const [isRingingIncoming, setIsRingingIncoming] = useState(!!initialIncoming);
   const [isCalling, setIsCalling] = useState(!initialIncoming);
   const [isMuted, setIsMuted] = useState(false);
-  const [isSpeaker, setIsSpeaker] = useState(false);
   const [isVideo, setIsVideo] = useState((initialIncoming?.mode || modeParam) === 'video');
   const [transport, setTransport] = useState(() =>
     peerId ? relayService.getPeerTransport(peerId) : 'relay'
@@ -293,16 +292,6 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
               <Text style={styles.controlIcon}>{isMuted ? '🔇' : '🎙'}</Text>
             </TouchableOpacity>
             <Text style={[styles.controlLabel, isMuted && styles.controlLabelActive]}>{isMuted ? 'UNMUTE' : 'MUTE'}</Text>
-          </View>
-          <View style={styles.controlItem}>
-            <TouchableOpacity
-              style={[styles.controlBtn, isSpeaker && styles.controlBtnActive]}
-              onPress={() => setIsSpeaker(!isSpeaker)}
-              accessibilityLabel={isSpeaker ? 'Earpiece' : 'Speaker'}
-            >
-              <Text style={styles.controlIcon}>{isSpeaker ? '🔊' : '🔈'}</Text>
-            </TouchableOpacity>
-            <Text style={[styles.controlLabel, isSpeaker && styles.controlLabelActive]}>{isSpeaker ? 'HANDSET' : 'SPEAKER'}</Text>
           </View>
           <View style={styles.controlItem}>
             <TouchableOpacity
