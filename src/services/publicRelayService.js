@@ -177,15 +177,6 @@ function decryptCompact(envelope, keyBytes, aad) {
   return decodeUtf8(xchacha20poly1305(keyBytes, packed.slice(0, 24), encodeUtf8(aad)).decrypt(packed.slice(24)));
 }
 
-function directKeyScope(peerA, peerB, chatId) {
-  const a = String(peerA || '').toUpperCase();
-  const b = String(peerB || '').toUpperCase();
-  if (a && b && a !== b) {
-    return 'dm:' + [a, b].sort().join(':');
-  }
-  return 'chat:' + String(chatId || 'default');
-}
-
 class PublicRelayService {
   constructor() {
     this.peers = {};              // peerId -> { id, name, status, pubkey? }
@@ -606,11 +597,12 @@ class PublicRelayService {
     const verifiedPeerId = peerIdFromPublicKey(ev.pubkey);
     if (String(msg.f || '').toUpperCase() !== verifiedPeerId) return;
     if (msg.f && msg.f === this.peerId) return;
-    const existingKey = this.peerPublicKeys[verifiedPeerId];
+    const existingKey = this.peerPublicKeys[verifiedPeerId] || this.peers[verifiedPeerId]?.publicKey;
     if (existingKey && existingKey !== ev.pubkey) return;
     this.peerPublicKeys[verifiedPeerId] = ev.pubkey;
     if (!this.peers[verifiedPeerId]) this.addPeer(verifiedPeerId, { name: 'Peer ' + verifiedPeerId, publicKey: ev.pubkey });
     else this.peers[verifiedPeerId].publicKey = ev.pubkey;
+    if (msg.t === 'id') this.notifyListeners({ type: 'peer_identity', peerId: verifiedPeerId, publicKey: ev.pubkey });
 
     const type = msg.t;
     if (type === 'm') {
