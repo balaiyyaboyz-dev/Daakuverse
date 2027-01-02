@@ -244,7 +244,8 @@ export default function App() {
     }
     const now = Date.now();
     const account = {
-      id: handle,
+      id: handle + ':' + now,
+      accountHandle: handle,
       handle: '@' + handle,
       name: String(fullName || '').trim(),
       about: String(about || '').trim(),
@@ -254,10 +255,11 @@ export default function App() {
     };
     const history = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
     const accounts = history ? JSON.parse(history) : [];
-    const updated = [account, ...accounts.filter((item) => item.id !== handle)];
+    const updated = [account, ...accounts];
     await saveAccountHistory(updated);
     const newUser = {
       id: handle,
+      accountRecordId: account.id,
       handle: '@' + handle,
       name: account.name,
       about: account.about,
@@ -339,7 +341,7 @@ export default function App() {
     const deletedAt = Date.now();
     const history = await AsyncStorage.getItem(ACCOUNT_HISTORY_KEY);
     const accounts = history ? JSON.parse(history) : [];
-    const updated = accounts.map((item) => item.id === user.id ? { ...item, deletedAt } : item);
+    const updated = accounts.map((item) => (item.id === user.accountRecordId || (!user.accountRecordId && item.accountHandle === user.id && !item.deletedAt)) ? { ...item, deletedAt } : item);
     await saveAccountHistory(updated);
     try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     if (user.id && !deletedUsers.includes(user.id)) deletedUsers.push(user.id);
