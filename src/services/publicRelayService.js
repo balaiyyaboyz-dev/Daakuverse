@@ -1472,16 +1472,10 @@ class PublicRelayService {
       ts: Date.now(),
     }, { topic: ANON_LOBBY_TOPIC });
 
-    const knownPeers = this.getPeers().filter((p) => p.id !== this.peerId);
-    const onlinePeers = knownPeers.filter((p) => p.status !== 'offline');
+    // Only match with people who explicitly joined the anonymous lobby.
+    // A saved/known contact is not automatically consenting to anonymous chat.
     const lobbyIds = Array.from(this.lobbyPeers).filter((id) => id !== this.peerId);
-    const candidateIds = Array.from(
-      new Set([
-        ...onlinePeers.map((p) => p.id),
-        ...knownPeers.map((p) => p.id),
-        ...lobbyIds,
-      ])
-    );
+    const candidateIds = Array.from(new Set(lobbyIds));
 
     let matched = null;
     if (Array.isArray(preferredPeerIds) && preferredPeerIds.length > 0) {
@@ -1498,9 +1492,10 @@ class PublicRelayService {
   }
 
   nextAnonymousPeer(currentPeerId) {
-    const knownPeers = this.getPeers().filter((p) => p.id !== this.peerId && p.id !== currentPeerId);
-    const lobbyIds = Array.from(this.lobbyPeers).filter((id) => id !== this.peerId && id !== currentPeerId);
-    const candidateIds = Array.from(new Set([...knownPeers.map((p) => p.id), ...lobbyIds]));
+    // Skip the previous partner and choose only from the explicit opt-in lobby.
+    const candidateIds = Array.from(this.lobbyPeers).filter(
+      (id) => id !== this.peerId && id !== currentPeerId
+    );
 
     const nextId = candidateIds.length > 0
       ? candidateIds[Math.floor(Math.random() * candidateIds.length)]
