@@ -115,7 +115,7 @@ export default function CallScreen({ route, navigation, onEnd: onEndProp }) {
       setLocalStreamUrl(stream?.toURL?.() || null);
 
       if (!activeCallRef.current) {
-        const call = relayService.startCall(peerId, isVideo ? 'video' : 'voice');
+        const call = await relayService.startCallWithFreshIce(peerId, isVideo ? 'video' : 'voice');
         activeCallRef.current = call;
         setTransport(call.transport || 'relay');
       }
