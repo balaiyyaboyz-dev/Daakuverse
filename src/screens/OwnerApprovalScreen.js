@@ -6,6 +6,7 @@ import {
 import { Colors, Spacing, BorderRadius, Typography, Shadows } from '../theme/colors';
 import { GlassCard, NeonText, Avatar } from '../components';
 import relayService from '../services/publicRelayService';
+import { storeOwnerSigningSeed, isOwnerSigningKeyConfigured } from '../security/ownerApprovalAuth';
 
 const TABS = [
   { id: 'requests', label: 'Devices', icon: '◈' },
@@ -83,8 +84,11 @@ export default function OwnerApprovalScreen({
   const [selectedIp, setSelectedIp] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [relayHealth, setRelayHealth] = useState(() => relayService.getRelayHealth());
+  const [ownerKeySeed, setOwnerKeySeed] = useState('');
+  const [ownerKeyConfigured, setOwnerKeyConfigured] = useState(false);
 
   useEffect(() => {
+    isOwnerSigningKeyConfigured().then(setOwnerKeyConfigured);
     const refresh = () => {
       setRelayHealth(relayService.getRelayHealth());
       const archivedChats = relayService.getOwnerArchiveChats();
@@ -117,26 +121,42 @@ export default function OwnerApprovalScreen({
     return approvedIps.includes(addr) || (addr === ip && ipApproved);
   };
 
-  const approve = (item, permanent = true) => {
-    if (item.live && item.peerId) {
-      relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
-      relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
-    } else {
-      // Mock/local entries are added directly; live requests use the signed decision path.
-      relayService.addPeer(item.id.slice(0, 6).toUpperCase(), { name: item.name, status: 'relay' });
+  const handleImportOwnerKey = async () => {
+    try {
+      await storeOwnerSigningSeed(ownerKeySeed);
+      setOwnerKeySeed('');
+      setOwnerKeyConfigured(true);
+      Alert.alert('Owner key secured', 'This device can now sign approval decisions using Android secure storage.');
+    } catch (error) {
+      Alert.alert('Owner key not imported', error?.message || 'Check the private seed and registered public key.');
     }
-    setRequests((prev) => prev.filter((r) => r.id !== item.id));
-    setApprovedCount((c) => c + 1);
-    setLastAction((permanent ? 'Permanently approved device for ' : 'Temporarily approved device for ') + item.name + ' (' + item.handle + ') — tap CHATS to message');
   };
 
-  const reject = (item) => {
-    if (item.live && item.peerId) {
-      relayService.sendAccessDecision(item.peerId, false, item.id);
+  const approve = async (item, permanent = true) => {
+    try {
+      if (item.live && item.peerId) {
+        await relayService.sendAccessDecision(item.peerId, true, item.id, permanent);
+        relayService.addPeer(item.peerId, { name: item.name || 'Device ' + item.peerId, status: 'relay' });
+      } else {
+        relayService.addPeer(item.id.slice(0, 6).toUpperCase(), { name: item.name, status: 'relay' });
+      }
+      setRequests((prev) => prev.filter((r) => r.id !== item.id));
+      setApprovedCount((count) => count + 1);
+      setLastAction('Signed approval sent for device #' + (item.peerId || item.id));
+    } catch (error) {
+      Alert.alert('Approval not sent', error?.message || 'The Owner signature could not be created.');
     }
-    setRequests((prev) => prev.filter((r) => r.id !== item.id));
-    setRejectedCount((c) => c + 1);
-    setLastAction('Rejected ' + item.name + ' (' + item.handle + ')');
+  };
+
+  const reject = async (item) => {
+    try {
+      if (item.live && item.peerId) await relayService.sendAccessDecision(item.peerId, false, item.id);
+      setRequests((prev) => prev.filter((r) => r.id !== item.id));
+      setRejectedCount((count) => count + 1);
+      setLastAction('Signed rejection sent for device #' + (item.peerId || item.id));
+    } catch (error) {
+      Alert.alert('Rejection not sent', error?.message || 'The Owner signature could not be created.');
+    }
   };
 
   const handleRefreshTelemetry = async () => {
@@ -292,6 +312,27 @@ export default function OwnerApprovalScreen({
               <Text style={styles.summaryText}>
                 Session decisions · <Text style={{ color: Colors.online }}>{approvedCount} approved</Text> · <Text style={{ color: Colors.danger }}>{rejectedCount} rejected</Text>
               </Text>
+              <Text style={[styles.summaryText, { color: ownerKeyConfigured ? Colors.online : Colors.warning, marginTop: 8 }]}>
+                {ownerKeyConfigured ? 'OWNER SIGNING KEY READY · APPROVALS AUTHENTICATED' : 'OWNER SIGNING KEY REQUIRED · IMPORT YOUR PRIVATE SEED'}
+              </Text>
+              {!ownerKeyConfigured && (
+                <>
+                  <TextInput
+                    style={[styles.searchInput, { marginTop: 10 }]}
+                    value={ownerKeySeed}
+                    onChangeText={setOwnerKeySeed}
+                    placeholder="Paste 64-character Owner private seed"
+                    placeholderTextColor={Colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                  />
+                  <TouchableOpacity style={styles.approveBtn} onPress={handleImportOwnerKey}>
+                    <Text style={styles.approveText}>SECURELY IMPORT OWNER KEY</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.emptySub}>The seed is checked against the app's registered Owner public key and stored in Android secure storage. Never send it to anyone.</Text>
+                </>
+              )}
             </View>
           }
           renderItem={({ item }) => (
