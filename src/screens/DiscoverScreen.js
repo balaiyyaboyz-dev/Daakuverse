@@ -15,7 +15,8 @@ export default function DiscoverScreen({navigation,userId,userName}){
  useEffect(()=>{AsyncStorage.getItem(KEY).then(raw=>{if(raw){const p=JSON.parse(raw);setInterests(p.interests||[]);setGoals(p.goals||[]);setCommunication(p.communication||'Balanced');setSaved(true);}}).catch(()=>{});const update=()=>setPeers(relayService.getPeers());update();const unsub=relayService.subscribe(event=>{update();if(event?.type==='discovery_profile'&&event.profile)setRemoteProfiles(prev=>[event.profile,...prev.filter(p=>p.peerId!==event.profile.peerId)]);});return unsub;},[]);
  const profile={interests,goals,communication};
  const candidates=[...remoteProfiles,...peers.filter(p=>p.profile).map(p=>({peerId:p.id,name:p.name,...p.profile}))];
- const matches=useMemo(()=>candidates.map(p=>({...p,compat:scoreCompatibility(profile,p)})).filter(p=>p.compat.score!==null).sort((a,b)=>b.compat.score-a.compat.score),[remoteProfiles,peers,interests,goals,communication]);
+ const uniqueCandidates=Array.from(new Map(candidates.filter(p=>p.peerId||p.id).map(p=>[p.peerId||p.id,p])).values());
+ const matches=useMemo(()=>uniqueCandidates.map(p=>({...p,id:p.peerId||p.id,compat:scoreCompatibility(profile,p)})).filter(p=>p.compat.score!==null).sort((a,b)=>b.compat.score-a.compat.score),[remoteProfiles,peers,interests,goals,communication]);
  const toggle=(arr,set,v)=>set(arr.includes(v)?arr.filter(x=>x!==v):[...arr,v]);
  const save=async()=>{if(interests.length<2){Alert.alert('Choose a little more','Select at least two interests to make matching useful.');return;}try{await AsyncStorage.setItem(KEY,JSON.stringify({...profile,updatedAt:Date.now()}));setSaved(true);Alert.alert('Discovery profile saved','Your selected interests and goals are stored on this device. Matching is based only on information people choose to share.');}catch{Alert.alert('Could not save','Please try again.');}};
  const guidance=analysis||(issue?getIssueGuidance(issue):null);
