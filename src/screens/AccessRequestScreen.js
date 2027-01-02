@@ -25,26 +25,58 @@ export default function AccessRequestScreen({
   const [submitting, setSubmitting] = useState(false);
   const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [deliveryNote, setDeliveryNote] = useState('');
+  const [pendingStatus, setPendingStatus] = useState('pending');
   const pendingRef = useRef(null);
   const [peerId, setPeerId] = useState(() => relayService.getPeerId());
 
   useEffect(() => {
+    let mounted = true;
+    relayService.init().then(() => {
+      if (!mounted) return;
+      const saved = relayService.getPendingAccessRequest();
+      if (saved) {
+        pendingRef.current = saved;
+        setName(saved.name || '');
+        setAbout(saved.about || '');
+        setAwaitingApproval(true);
+        setPendingStatus(saved.status || 'pending');
+        setDeliveryNote(saved.status === 'declined'
+          ? 'An Owner declined the previous request. Your request remains saved; you can send it again.'
+          : 'Your request is saved on this device and remains pending. You can safely close and reopen the app.');
+      }
+      setPeerId(relayService.getPeerId());
+    }).catch(() => {});
     const unsubscribe = relayService.subscribe((event) => {
       if (event?.type === 'identity_updated') setPeerId(relayService.getPeerId());
-      if (event?.type === 'access_decision' && pendingRef.current) {
+      if (event?.type === 'pending_access_request_updated') {
+        setPendingStatus(event.request?.status || 'pending');
+        setDeliveryNote('An Owner declined the previous request. Your request remains saved; you can send it again.');
+      }
+      if (event?.type === 'access_decision') {
         const profile = pendingRef.current;
-        pendingRef.current = null;
-        setSubmitting(false);
-        setAwaitingApproval(false);
+        if (!profile || event.requestId !== profile.id) return;
+        if (event.targetPeerId && String(event.targetPeerId).toUpperCase() !== relayService.getPeerId()) return;
         if (event.approved) {
+          relayService.clearPendingAccessRequest(profile.id);
+          pendingRef.current = null;
+          setSubmitting(false);
+          setAwaitingApproval(false);
           if (typeof onDeviceApproved === 'function') onDeviceApproved(profile.name, profile.about);
           Alert.alert('Device approved', 'This device is now approved. You can create accounts whenever you like.');
         } else {
-          Alert.alert('Device not approved', 'An Owner declined this device approval request.');
+          relayService.markPendingAccessRequestDeclined(profile.id);
+          setPendingStatus('declined');
+          setSubmitting(false);
+          setDeliveryNote('An Owner declined the previous request. Your request remains saved; you can send it again.');
+          Alert.alert('Request declined', 'Your request is still saved on this device. You can send it again at any time.');
         }
       }
+      if (event?.type === 'pending_access_request_cleared') {
+        pendingRef.current = null;
+        setAwaitingApproval(false);
+      }
     });
-    return unsubscribe;
+    return () => { mounted = false; unsubscribe(); };
   }, [onDeviceApproved]);
 
   const submitDeviceRequest = () => {
@@ -59,7 +91,6 @@ export default function AccessRequestScreen({
       Alert.alert('More details needed', 'Enter your real name and at least a short introduction (10 characters or more).');
       return;
     }
-        pendingRef.current = { name: fullName, about: details };
     setSubmitting(true);
     setAwaitingApproval(true);
     const result = relayService.sendAccessRequest({
@@ -69,6 +100,10 @@ export default function AccessRequestScreen({
       ip: ip || 'unknown',
       device: Platform.OS,
     });
+    const savedRequest = relayService.getPendingAccessRequest();
+    pendingRef.current = savedRequest;
+    setPendingStatus('pending');
+    setAwaitingApproval(true);
     setDeliveryNote(result?.sent
       ? 'Your device details have been sent for Owner review.'
       : 'Your request is queued until a connection is available.');
@@ -121,9 +156,10 @@ export default function AccessRequestScreen({
               {awaitingApproval ? (
                 <>
                   <View style={styles.ipWarning}><Text style={styles.ipWarningText}>{deliveryNote || 'Waiting for an Owner to review this device.'}</Text></View>
-                  <TouchableOpacity style={styles.cancelBtn} onPress={() => { pendingRef.current = null; setAwaitingApproval(false); setSubmitting(false); setDeliveryNote(''); }}>
-                    <Text style={styles.cancelBtnText}>CANCEL REQUEST</Text>
+                  <TouchableOpacity style={[styles.cancelBtn, submitting && styles.buttonDisabled]} onPress={submitDeviceRequest} disabled={submitting}>
+                    <Text style={styles.cancelBtnText}>SEND REQUEST AGAIN</Text>
                   </TouchableOpacity>
+                  <Text style={styles.footer}>Request status: {pendingStatus === 'declined' ? 'DECLINED · STILL SAVED' : 'PENDING · SAVED ON THIS DEVICE'}</Text>
                 </>
               ) : (
                 <TouchableOpacity style={[styles.button, submitting && styles.buttonDisabled]} onPress={submitDeviceRequest} disabled={submitting}>
