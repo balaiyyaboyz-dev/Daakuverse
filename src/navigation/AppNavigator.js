@@ -18,7 +18,7 @@ const Stack = createStackNavigator();
 // Screens receive live App state/callbacks as direct props via render
 // functions (not initialParams, whose later changes React Navigation
 // explicitly ignores), so ip/ipApproved/user never go stale.
-export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, grantAccess, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
+export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, grantAccess, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch, bootstrapOwner }) {
   const shared = { userId: user?.id, userName: user?.name, userHandle: user?.handle, isOwner: user?.isOwner, ip, ipApproved, onBlock, onReport, onDeleteAccount };
   return (
     <NavigationContainer>
@@ -40,7 +40,7 @@ export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipReco
             <Stack.Screen name="Call">
               {(props) => <CallScreen {...props} ip={ip} ipApproved={ipApproved} />}
             </Stack.Screen>
-            <Stack.Screen name="Profile">{(props) => <ProfileScreen {...props} {...shared} onLogout={logout} />}</Stack.Screen>
+            <Stack.Screen name="Profile">{(props) => <ProfileScreen {...props} {...shared} onLogout={logout} onEnterOwnerMode={bootstrapOwner} />}</Stack.Screen>
             <Stack.Screen name="Settings">
               {(props) => <SettingsScreen {...props} {...shared} />}
             </Stack.Screen>
