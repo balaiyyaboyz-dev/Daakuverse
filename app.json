@@ -10,6 +10,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.balaiyyaboyz.daakuverse",
       "permissions": [
         "RECORD_AUDIO",
         "CAMERA",
