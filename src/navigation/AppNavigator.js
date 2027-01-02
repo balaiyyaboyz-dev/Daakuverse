@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import AccessRequestScreen from '../screens/AccessRequestScreen';
@@ -12,6 +13,8 @@ import CallScreen from '../screens/CallScreen';
 import HomeScreen from '../screens/HomeScreen';
 import DiscoverScreen from '../screens/DiscoverScreen';
 import CreatePostScreen from '../screens/CreatePostScreen';
+import relayService from '../services/publicRelayService';
+import { notifyIncomingCall } from '../services/callNotificationService';
 
 const Stack = createStackNavigator();
 
@@ -19,9 +22,60 @@ const Stack = createStackNavigator();
 // functions (not initialParams, whose later changes React Navigation
 // explicitly ignores), so ip/ipApproved/user never go stale.
 export default function AppNavigator({ user, ip, ipApproved, approvedIps, ipRecords, deviceApproved, deviceProfile, deviceAccounts, onDeviceApproved, onCreateAccount, canBootstrapOwner, bootstrapOwner, approveIp, revokeIp, refreshTelemetry, logout, onBlock, onReport, onDeleteAccount, onKillerSwitch }) {
+  const navigationRef = useRef(null);
+  const currentUserRef = useRef(user);
+  currentUserRef.current = user;
+
+  useEffect(() => {
+    const unsubscribeRelay = relayService.subscribe((event) => {
+      if (event?.type !== 'incoming_call' || !event.call) return;
+      const call = event.call;
+      const navigateToCall = () => {
+        if (!currentUserRef.current || !navigationRef.current?.isReady?.()) return false;
+        const current = navigationRef.current.getCurrentRoute?.();
+        if (current?.name === 'Call' && current?.params?.incoming?.id === call.id) return true;
+        navigationRef.current.navigate('Call', {
+          incoming: call,
+          peerId: call.peerId,
+          contactName: 'Peer #' + call.peerId,
+          mode: call.mode || 'voice',
+        });
+        return true;
+      };
+      if (AppState.currentState === 'active') {
+        if (!navigateToCall()) notifyIncomingCall(call);
+      } else {
+        notifyIncomingCall(call);
+      }
+    });
+
+    const responseSubscription = require('expo-notifications').addNotificationResponseReceivedListener((response) => {
+      const data = response?.notification?.request?.content?.data;
+      if (data?.type !== 'incoming_call' || !data.callId || !currentUserRef.current) return;
+      navigationRef.current?.navigate('Call', {
+        incoming: {
+          id: data.callId,
+          peerId: data.peerId,
+          mode: data.mode || 'voice',
+          incoming: true,
+          state: 'ringing',
+          transport: 'relay',
+        },
+        peerId: data.peerId,
+        contactName: 'Peer #' + data.peerId,
+        mode: data.mode || 'voice',
+      });
+    });
+
+    return () => {
+      unsubscribeRelay();
+      responseSubscription.remove();
+    };
+  }, []);
+
   const shared = { userId: user?.id, userName: user?.name, userHandle: user?.handle, isOwner: user?.isOwner, ip, ipApproved, onBlock, onReport, onDeleteAccount };
   return (
-    <NavigationContainer>
+    <NavigationContainer ref={navigationRef}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {user && !user.deleted ? (user.isOwner ? (
           <>
