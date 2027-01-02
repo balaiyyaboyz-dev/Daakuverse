@@ -628,7 +628,8 @@ class PublicRelayService {
         id: msg.rid || ev.id,
         peerId: msg.f,
         name: msg.n || 'Unknown',
-        handle: msg.h || '@' + String(msg.f || 'peer').toLowerCase(),
+        handle: msg.h || '',
+        about: msg.about || '',
         ip: msg.ip || 'unknown',
         device: msg.dev || null,
         joinedAt: msg.ts || ev.created_at * 1000,
@@ -1399,13 +1400,14 @@ class PublicRelayService {
   // ------------------------------------------------------------------
   // Cross-device Access Requests & Owner Approval (real Nostr routing)
   // ------------------------------------------------------------------
-  sendAccessRequest({ name, handle, ip, device } = {}) {
+  sendAccessRequest({ name, about, handle, ip, device } = {}) {
     const rid = 'ar_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     const req = {
       id: rid,
       peerId: this.getPeerId(),
       name: String(name || 'Peer').trim(),
       handle: String(handle || '').trim(),
+      about: String(about || '').trim(),
       ip: ip || 'unknown',
       device: device || null,
       joinedAt: Date.now(),
@@ -1420,6 +1422,7 @@ class PublicRelayService {
       f: this.getPeerId(),
       n: req.name,
       h: req.handle,
+      about: req.about,
       ip: req.ip,
       dev: req.device,
       ts: req.joinedAt,
