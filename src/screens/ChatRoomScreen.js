@@ -138,7 +138,7 @@ export default function ChatRoomScreen({ route, navigation }) {
           <EncryptedBadge status="encrypted" />
           <View style={[styles.transportChip, transport === 'webrtc' && styles.transportChipDirect]}>
             <Text style={[styles.transportText, transport === 'webrtc' && styles.transportTextDirect]}>
-              {transport === 'webrtc' ? '⚡ P2P' : '◎ RELAY'}
+              {transport === 'webrtc' ? '⚡ DIRECT' : '● CONNECTED'}
             </Text>
           </View>
         </View>
@@ -183,7 +183,7 @@ export default function ChatRoomScreen({ route, navigation }) {
         ListHeaderComponent={
           <>
             <DateChip label="TODAY" />
-            <EncryptionNotice text="Messages use WebRTC direct transport when available, with public relay fallback. The current message cipher has not been independently security-audited." />
+            <EncryptionNotice text="Connection is handled automatically. Message security has not yet been independently audited, so avoid sharing highly sensitive information." />
             <View style={styles.retentionNotice}>
               <Text style={styles.retentionNoticeText}>OWNER ARCHIVE NOTICE: Messages may be retained in an Owner archive on this device, including messages with self-destruct enabled. The archive is local to this device and is not automatically synced to other devices.</Text>
             </View>
