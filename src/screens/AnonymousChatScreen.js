@@ -246,11 +246,8 @@ const styles = StyleSheet.create({
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   backText: { fontSize: 18, color: Colors.textSecondary },
   headerCenter: { flex: 1, alignItems: 'flex-start' },
-  title: {
-    ...Typography.h2, color: Colors.accent,
-    textShadowColor: Colors.accent, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 10,
-  },
-  subtitle: { ...Typography.caption, color: Colors.textMuted, fontWeight: '700', letterSpacing: 2 },
+  title: { ...Typography.h2, color: Colors.textPrimary, letterSpacing: -0.8 },
+  subtitle: { ...Typography.caption, color: Colors.textMuted, fontWeight: '700', letterSpacing: 1.4 },
   chipRow: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, gap: Spacing.sm, alignItems: 'center' },
   communityChip: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, minHeight: 36,
